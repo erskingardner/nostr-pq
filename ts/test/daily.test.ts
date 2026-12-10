@@ -1,0 +1,34 @@
+// vectors/daily.json (§9.3, §10)
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { fromHex, hotKeyFromSecret, MLDSA44, signDaily, Verifier, type Event } from '../src/index.ts';
+import { buildKeyState, caseEvent, loadVectors, nip01, toConfig } from './helpers.ts';
+
+const v = loadVectors('daily.json');
+
+describe('daily.json', () => {
+  for (const [name, input] of Object.entries(v.key_state_inputs)) {
+    it(`key_state ${name} rebuilds from key_state_inputs`, () =>
+      assert.deepEqual(nip01(buildKeyState(input, v.key_states[name].kind)), v.key_states[name]));
+  }
+  for (const c of v.cases) {
+    it(`${c.name} → ${c.outcome}`, () => {
+      const verifier = new Verifier(toConfig(c.config));
+      for (const k of c.key_states) verifier.offerKeyState(v.key_states[k]);
+      const anchored = (e: Event, t: number) => c.anchors[e.id] !== undefined && c.anchors[e.id] < t;
+      const r = verifier.verifyDaily(caseEvent(c), c.now, anchored);
+      assert.deepEqual({ outcome: r.outcome, stale: r.stale, tainted: r.tainted }, { outcome: c.outcome, stale: c.stale, tainted: c.tainted });
+      if (c.signers) {
+        const e = c.event;
+        const rebuilt = signDaily({
+          carrierSecret: fromHex(c.signers.carrier_secret),
+          createdAt: e.created_at, kind: e.kind, content: e.content,
+          tags: e.tags.filter((t: string[]) => t[0] !== 'pqsig'),
+          pq: c.signers.pq_secret ? hotKeyFromSecret(MLDSA44, fromHex(c.signers.pq_secret)) : null,
+          rand: 'deterministic',
+        });
+        assert.deepEqual(nip01(rebuilt), e, 'honest event does not rebuild');
+      }
+    });
+  }
+});

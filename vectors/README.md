@@ -40,8 +40,8 @@ checks that the vectors are up to date and that every implementation reproduces 
 
 ### `derive.json` (§4, §6)
 - `mnemonic[]`: `{mnemonic, passphrase, bip39_seed, pq_seed}`. `pq_seed: null` means the
-  mnemonic must be refused (not 24 words, or invalid). `bip39_seed` is `null` only when the
-  mnemonic itself is invalid.
+  mnemonic must be refused (not 24 words, not canonical, or invalid). `bip39_seed` is the BIP-39
+  seed of a canonical, valid mnemonic of any length, and `null` otherwise.
 - `derive[]`: `{seed, purpose, index, alg, len, out}`: `out = derive(seed, purpose, index, alg, len)`.
 - `root[]`: `{seed, index, seed96, pk}`: `seed96 = derive(seed, "root", index, …, 96)`; `pk` is
   the SLH-DSA-SHA2-256s public key from it.

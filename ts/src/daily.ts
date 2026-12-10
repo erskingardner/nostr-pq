@@ -1,0 +1,160 @@
+// §10 Daily events: attribution, verification (incl. pqsig and carrier keys), and signing.
+import { type Config } from './constants.ts';
+import { fromHex, parseB64, parseDec, parseHex, toB64, toHex } from './encoding.ts';
+import { ALGS, isClassical, isOffSecp256k1, isValidXOnly, MLDSA44, mlDsaSign, pqVerify, SCHNORR, schnorrPublicKey, type Rand } from './algs.ts';
+import { keyId, type HotKey } from './derive.ts';
+import { checkNip01, finalizeEvent, type Event } from './event.ts';
+import { signedMessage, transcriptDigest } from './transcript.ts';
+import type { HotEntry } from './keystate.ts';
+import type { IdentityRecord } from './verifier.ts';
+
+/** §10.3 history oracle: is there a valid anchor of `event` with block time < t? */
+export type AnchoredBefore = (event: Event, t: number) => boolean;
+
+export type DailyCode =
+  | 'bad_event_json' | 'bad_event_id' | 'bad_event_sig' | 'wrong_kind'
+  | 'rootsig_in_daily_event' | 'multiple_pq_id_tags' | 'bad_pq_id_tag' | 'multiple_pqsig' | 'pqsig_not_last'
+  | 'pqsig_without_pq_id' | 'bad_pqsig_tag'
+  | 'unknown_key_id' | 'alg_mismatch' | 'bad_pqsig' | 'not_authorized' | 'after_key_end';
+
+export type DailyOutcome = 'valid' | 'valid_historical' | 'unverified' | 'need_state' | 'not_pq' | `invalid:${DailyCode}`;
+
+export interface DailyResult {
+  outcome: DailyOutcome;
+  /** The identity X the event was attributed to, if any. */
+  pqId: string | null;
+  /** A well-formed `ks` tag names a state newer than the current one (§9.3). */
+  stale: boolean;
+  /** X's current epoch is tainted by a fork (§9.2). */
+  tainted: boolean;
+}
+
+/** What daily verification needs from the §9.2 state. */
+export interface StateView {
+  readonly config: Config;
+  get(pqIdHex: string): IdentityRecord | undefined;
+  attributeUntagged(pubkeyHex: string): string | null;
+}
+
+/** §7.4 end of validity T_end(K); Infinity if nothing applies. Sunsets apply to classical algs only. */
+export function endOfValidity(k: HotEntry, sunset: Record<string, number>): number {
+  const ends: number[] = [];
+  if (k.time !== null) ends.push(k.time); // exp if active, else retired_at / revoked_at
+  if (isClassical(k.alg) && sunset[k.alg] !== undefined) ends.push(sunset[k.alg]);
+  return Math.min(Infinity, ...ends);
+}
+
+/** §9.3: a `ks` value "<e>:<seq>" with both halves canonical decimals, or null if malformed. */
+export function parseKs(tag: string[]): { rootEpoch: number; seq: number } | null {
+  if (tag[0] !== 'ks' || tag.length !== 2) return null;
+  const parts = tag[1].split(':');
+  if (parts.length !== 2) return null;
+  const [e, s] = parts.map(parseDec);
+  return e === null || s === null ? null : { rootEpoch: e, seq: s };
+}
+
+export function verifyDaily(view: StateView, input: unknown, now: number, anchoredBefore: AnchoredBefore): DailyResult {
+  // 1. NIP-01, and not a key-state
+  const nip = checkNip01(input);
+  if ('code' in nip) return { outcome: `invalid:${nip.code}`, pqId: null, stale: false, tainted: false };
+  const E = nip.event;
+
+  // Flags are reported only once X is known and has a current state (step 3).
+  let pqId: string | null = null;
+  let rec: IdentityRecord | undefined;
+  const done = (outcome: DailyOutcome): DailyResult => {
+    if (!rec) return { outcome, pqId, stale: false, tainted: false };
+    const C = rec.current;
+    const stale = E.tags.some((t) => {
+      const ks = parseKs(t);
+      return ks !== null && (ks.rootEpoch > C.rootEpoch || (ks.rootEpoch === C.rootEpoch && ks.seq > C.seq));
+    });
+    return { outcome, pqId, stale, tainted: rec.taintedEpoch !== null };
+  };
+  const invalid = (code: DailyCode) => done(`invalid:${code}`);
+  if (E.kind === view.config.kindKeyState) return invalid('wrong_kind');
+
+  // 2. Tag rules, in order
+  const tags = E.tags;
+  if (tags.some((t) => t[0] === 'rootsig')) return invalid('rootsig_in_daily_event');
+  const pqIdTags = tags.filter((t) => t[0] === 'pq_id');
+  if (pqIdTags.length > 1) return invalid('multiple_pq_id_tags');
+  const pqIdTag = pqIdTags[0];
+  if (pqIdTag) {
+    const id = parseHex(pqIdTag[1], 32);
+    const home = parseHex(pqIdTag[2], 32);
+    if (pqIdTag.length !== 3 || !id || !isOffSecp256k1(id) || !home || !isValidXOnly(home)) return invalid('bad_pq_id_tag');
+  }
+  const pqsigTags = tags.filter((t) => t[0] === 'pqsig');
+  if (pqsigTags.length > 1) return invalid('multiple_pqsig');
+  const pqsig = pqsigTags[0];
+  if (pqsig) {
+    if (tags[tags.length - 1] !== pqsig) return invalid('pqsig_not_last');
+    if (!pqIdTag) return invalid('pqsig_without_pq_id');
+    if (pqsig.length !== 4 || !parseHex(pqsig[1], 8) || !parseB64(pqsig[3], null)) return invalid('bad_pqsig_tag');
+  }
+
+  // 3. Attribution
+  pqId = pqIdTag ? pqIdTag[1] : view.attributeUntagged(E.pubkey);
+  if (pqId === null) return done('not_pq');
+  rec = view.get(pqId);
+  if (!rec) return done('need_state');
+  const C = rec.current;
+
+  // 4. Key selection
+  let K: HotEntry | undefined;
+  if (pqsig) {
+    K = C.hot.find((h) => h.keyId === pqsig[1]);
+    if (!K) return invalid('unknown_key_id');
+    if (pqsig[2] !== K.alg || isClassical(K.alg)) return invalid('alg_mismatch');
+    const sig = parseB64(pqsig[3], ALGS[K.alg].sig);
+    const M = signedMessage('hot', K.alg, fromHex(K.keyId), transcriptDigest(E, 'hot'));
+    if (!sig || !pqVerify(K.alg, K.pk, M, sig)) return invalid('bad_pqsig');
+  } else {
+    K = C.hot.find((h) => h.alg === SCHNORR && toHex(h.pk) === E.pubkey);
+    if (!K) return invalid('not_authorized');
+  }
+
+  // 5. Time checks
+  const sunset = view.config.sunset;
+  const tEnd = endOfValidity(K, sunset);
+  if (E.created_at >= tEnd) return invalid('after_key_end');
+  if (K.status === 'active' && now < tEnd) return done('valid');
+  const doubt = K.status === 'revoked' || (isClassical(K.alg) && sunset[K.alg] !== undefined && now >= sunset[K.alg]);
+  if (!doubt) return done('valid_historical');
+  return done(anchoredBefore(E, tEnd) ? 'valid_historical' : 'unverified');
+}
+
+// ---- Signing ------------------------------------------------------------------------------------
+
+export const pqIdTag = (pqId: Uint8Array, home: Uint8Array): string[] => ['pq_id', toHex(pqId), toHex(home)];
+export const ksTag = (rootEpoch: number, seq: number): string[] => ['ks', `${rootEpoch}:${seq}`];
+
+export interface SignDailyOptions {
+  /** The outer key: a device's Schnorr hot key, or a carrier key for PQ-signed events (§10.4). */
+  carrierSecret: Uint8Array;
+  createdAt: number;
+  kind: number;
+  /** Tags without `pqsig` (any `pqsig` given here is dropped). Include `pq_id` to attribute. */
+  tags: string[][];
+  content: string;
+  /** An ML-DSA-44 hot key: adds a `pqsig` as the last tag. */
+  pq?: HotKey | null;
+  /** Randomness for pqsig and the outer sig. Default: hedged (production). */
+  rand?: Rand;
+}
+
+/** Build a daily event: optional `pqsig` over (carrier pubkey, …), then NIP-01 id and outer sig. */
+export function signDaily(o: SignDailyOptions): Event {
+  const rand = o.rand ?? 'hedged';
+  let tags = o.tags.filter((t) => t[0] !== 'pqsig');
+  if (o.pq) {
+    if (o.pq.alg !== MLDSA44) throw new Error('pqsig needs a post-quantum hot key');
+    const pubkey = toHex(schnorrPublicKey(o.carrierSecret));
+    const kid = keyId(o.pq.alg, o.pq.pk);
+    const D = transcriptDigest({ pubkey, created_at: o.createdAt, kind: o.kind, tags, content: o.content }, 'hot');
+    const sig = mlDsaSign(o.pq.sk, signedMessage('hot', o.pq.alg, kid, D), rand);
+    tags = [...tags, ['pqsig', toHex(kid), o.pq.alg, toB64(sig)]];
+  }
+  return finalizeEvent({ created_at: o.createdAt, kind: o.kind, tags, content: o.content }, o.carrierSecret, rand);
+}

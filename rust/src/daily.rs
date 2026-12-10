@@ -196,7 +196,7 @@ fn time_check(ev: &Event, k: &HotKey, now: u64, tracker: &Tracker, history: &dyn
 /// Any well-formed `["ks", "<e>:<seq>"]` naming a newer state (§9.3).
 fn is_stale(ev: &Event, t: &Tracked) -> bool {
     let cur = (t.current.state.root_epoch, t.current.state.seq);
-    ev.tags.iter().filter(|tag| tag[0] == "ks" && tag.len() >= 2).any(|tag| {
+    ev.tags.iter().filter(|tag| tag[0] == "ks" && tag.len() == 2).any(|tag| {
         let parsed = tag[1].split_once(':').and_then(|(e, s)| Some((decimal(e)?, decimal(s)?)));
         parsed.is_some_and(|p| p > cur)
     })

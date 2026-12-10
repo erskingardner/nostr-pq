@@ -36,13 +36,14 @@ impl HotKey {
         key_id(self.alg, &self.pk)
     }
 
-    /// `T_end(K)` (§7.4); `None` means +∞.
+    /// `T_end(K)` (§7.4); `None` means +∞. Sunsets apply to classical algorithms only.
     pub fn t_end(&self, sunset: &BTreeMap<Alg, u64>) -> Option<u64> {
         let own = match self.status {
             Status::Active { exp } => exp,
             Status::Retired { at } | Status::Revoked { at } => Some(at),
         };
-        [own, sunset.get(&self.alg).copied()].into_iter().flatten().min()
+        let sunset = sunset.get(&self.alg).copied().filter(|_| self.alg.is_classical());
+        [own, sunset].into_iter().flatten().min()
     }
 
     fn tag(&self) -> Vec<String> {

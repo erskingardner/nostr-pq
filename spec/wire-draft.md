@@ -155,6 +155,10 @@ Labels (all ASCII):
 
 1. **Sibling of a NIP-06 mnemonic.** Only 24-word (256-bit entropy) BIP-39 mnemonics are
    accepted; implementations MUST refuse 12-, 15-, 18- and 21-word mnemonics for this path.
+   The mnemonic MUST be in canonical form: words from the English BIP-39 list, lowercase,
+   joined by single U+0020 spaces, with no leading or trailing whitespace. Anything else is
+   refused here (user interfaces may clean up input before calling this). The passphrase is
+   NFKD-normalized, as BIP-39 requires.
    Let `bip39_seed` be the 64-byte BIP-39 seed, computed with the same passphrase used for
    NIP-06 (empty if none). Then
    ```text
@@ -338,8 +342,9 @@ verifiers would silently drop. Extensions bump `VERSION_TAG`. *(DECISIONS D-008.
 - Tag length is 6 when `time` is present and 5 when it is absent.
 - If `hot_min` is present, no `active` entry may have a classical `alg` (`hot_min_violation`).
 - **Sunset:** verifiers are configured with an optional `sunset[alg]` timestamp per classical
-  algorithm (XX.md leaves the date TBD; this version ships with no default). If
-  `created_at ≥ sunset[alg]`, no `active` entry may use `alg` (`sunset_violation`).
+  algorithm (XX.md leaves the date TBD; this version ships with no default). Entries for
+  post-quantum algorithms are ignored everywhere. If `created_at ≥ sunset[alg]`, no `active`
+  entry may use `alg` (`sunset_violation`).
 - `revoked` entries MUST be kept in every later state (§9.2 step S5). `retired` entries MAY
   be dropped.
 
@@ -347,7 +352,7 @@ The **end of validity** of an entry `K` is
 
 ```text
 T_end(K) = min of: K.exp (if active and present), K.retired_at, K.revoked_at,
-                   sunset[K.alg] (if configured)
+                   sunset[K.alg] (if K.alg is classical and a sunset is configured)
 ```
 
 and is `+∞` if none apply.
@@ -372,8 +377,10 @@ carries no authority.
   `{"kinds":[KIND_KEY_STATE],"authors":[home]}`. For existing users the home key is their
   existing npub; for accounts with none it is `Host_0` (§4.2). Home has no signing authority:
   it need not be a `hot` entry, and it keeps working after `hot_min`.
-- **Mirrors.** Identical copies (the same `created_at`, `tags` and `content`) MAY be published
-  under any other secp256k1 key or hosted elsewhere (`.well-known`, Blossom). They are backups.
+- **Mirrors.** Copies of the same state MAY be published under any other secp256k1 key or
+  hosted elsewhere (`.well-known`, Blossom). They are backups. A mirror normally reuses the home
+  copy's tags verbatim (only `pubkey`, `id` and `sig` differ); a mirror whose `rootsig` was signed
+  separately is still the same state, because the state digest excludes `rootsig`.
 - **Daily events** point at home: `["pq_id", <pq_id>, <home>]` (§10.1). The pointer is a hint
   that the event's author controls. Because every copy also names `home` under the root
   signature, a client steered to a stale copy still learns where the canonical one is.
@@ -456,7 +463,8 @@ assume determinism.
 ### 8.3 Signer state
 
 A signer MUST NOT sign two different states with the same `(root_epoch, seq)`. Re-publishing
-means re-sending the identical event, never re-signing. Signers SHOULD persist the last signed
+SHOULD re-send the identical event rather than re-sign (re-signing the *same* state is harmless,
+since it has the same digest, but costs a fresh SLH-DSA signature). Signers SHOULD persist the last signed
 `(root_epoch, seq)` before releasing a signature. A violation is indistinguishable from root
 compromise (§9.2 S4) and can only be cleared by rotating.
 
@@ -468,10 +476,14 @@ Input: event `S` and verifier configuration (`KIND_KEY_STATE`, `sunset` map). Ou
 state, or the reason code of the **first** failing check. Checks run in exactly the order below.
 
 1. **NIP-01.**
-   - `bad_event_json`: the event is not a JSON object with `id`, `pubkey`, `sig` and `content`
-     strings, `created_at` an integer in `0 … MAX_INT`, `kind` an integer in `0 … 65535`, and
-     `tags` an array of **non-empty** arrays of strings; or any string contains an unpaired
-     UTF-16 surrogate. Unknown extra fields are ignored.
+   - `bad_event_json`: the event is not a JSON object with **exactly** the seven keys `id`,
+     `pubkey`, `created_at`, `kind`, `tags`, `content` and `sig`, each once (unknown or repeated
+     keys are rejected; keys are compared after JSON unescaping, so `"\u0069d"` is `id`), where
+     `id`, `pubkey`, `sig` and `content` are strings; `created_at`
+     and `kind` are numbers written as plain digits (`^(0|[1-9][0-9]*)$` in the JSON text: no
+     sign, fraction or exponent) with `created_at ≤ MAX_INT` and `kind ≤ 65535`; and `tags` is
+     an array of **non-empty** arrays of strings. Also `bad_event_json`: invalid JSON, input
+     that is not valid UTF-8, and any string containing an unpaired UTF-16 surrogate.
    - `bad_event_id`: `id` is not canonical 64-character hex, or differs from §1.4.
    - `bad_event_sig`: `pubkey` is not canonical 64-character hex or not a valid x-only point,
      `sig` is not canonical 128-character hex, or BIP-340 verification of `sig` over `id` fails.
@@ -480,7 +492,9 @@ state, or the reason code of the **first** failing check. Checks run in exactly 
 3. **Tags.** First the structure, then each tag's values in tag order.
    1. Structure (`bad_tag_structure`): the sequence of tag names matches §7.2 (names, order,
       cardinalities, `pqsig` and unknown names forbidden), and every tag has the element count
-      in the table below.
+      in the table below. In this step `past_root` may appear 0 to `MAX_ROOT_EPOCH` times and
+      `hot` 0 to `MAX_HOT_KEYS` times; that the `past_root` count equals `root_epoch` is
+      checked in step 3.2.
    2. Values, tag by tag in order, each tag's elements left to right:
 
 | Tag | Checks, in order |
@@ -558,8 +572,8 @@ candidate through S1–S5.
 
 ### 9.3 Freshness hint `ks`
 
-`["ks", "<root_epoch>:<seq>"]` on daily events (both halves canonical decimals, §1.3). If any
-well-formed `ks` tag names a pair higher than `C`, the verifier marks `C` stale and SHOULD
+`["ks", "<root_epoch>:<seq>"]` on daily events: exactly two elements, the value one `:` between
+two canonical decimals (§1.3). If any well-formed `ks` tag names a pair higher than `C`, the verifier marks `C` stale and SHOULD
 refetch. Malformed `ks` tags are ignored. `ks` is never a reason to reject an event.
 
 ## 10. Daily events (Phases 1–2, option (b))
@@ -584,7 +598,8 @@ An event `E` is attributed to identity `X` if either:
 1. `E` carries `["pq_id", X, …]`; or
 2. `E` carries no `pq_id` tag and no `pqsig`, `E.pubkey` is among the hosts of `X`'s current
    state (§9.2: it is home, or a mirror), and `E.pubkey` is listed as a `schnorr-secp256k1`
-   `hot` entry. This covers the existing npub's past and present events. If several identities
+   `hot` entry of any status (step 5 then applies the time rules). This covers the existing
+   npub's past and present events. If several identities
    qualify, `X` is the one with the smallest `pq_id` (byte order).
 
 An event with `pqsig` MUST carry a `pq_id` tag (`pqsig_without_pq_id`).
@@ -594,7 +609,8 @@ An event with `pqsig` MUST carry a `pq_id` tag (`pqsig_without_pq_id`).
 Input: `E`, `now`, the verifier's §9.2 state, the `sunset` map, and the history oracle
 (§10.3). Output: one of `valid`, `valid_historical`, `unverified`, `need_state`, `not_pq`, or
 `invalid:<code>`, plus `stale` (from `ks`) and `tainted` (from §9.2) flags. The flags are
-reported only once `X` is known (step 3 succeeded); otherwise they are false.
+reported for every outcome after `X` is known (step 3 succeeded), including `invalid:*` from
+steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are false.
 
 1. NIP-01 validity of `E`, exactly as §9.1 step 1 (`bad_event_json`, `bad_event_id`,
    `bad_event_sig`). Phases 1–2 events always carry a valid outer signature, including
@@ -767,5 +783,7 @@ key-state still fits at any epoch with up to about 200 Schnorr or about 12 ML-DS
   rule requires anchors only for revoked keys and post-sunset classical keys; chain-conflict
   check removed; signer-state rule; `alt` explicitly rejected; 1 MiB relay size floor (R10);
   carrier keys; exact check order for §9.1 and §10.2; `revoked_at` may not move later; hosts
-  set for attribution. v0.1 was never implemented. First version with vectors.
+  set for attribution; after the second implementation (M3): exact seven-field event JSON with
+  plain-digit integers, canonical mnemonics only, structure-step bounds, `ks` arity, sunsets for
+  classical algorithms only. v0.1 was never implemented. First version with vectors.
 - **v0.1** (2026-12-10): first draft.

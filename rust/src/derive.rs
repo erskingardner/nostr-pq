@@ -7,9 +7,16 @@ use crate::framing::enc;
 use hkdf::Hkdf;
 use sha2::Sha512;
 
-/// `pq_seed` from a 24-word BIP-39 mnemonic (§4.1, path 1). Other lengths are refused.
+/// A BIP-39 mnemonic in canonical form: lowercase English words joined by single spaces (§4.1).
+pub fn parse_canonical_mnemonic(mnemonic: &str) -> Option<bip39::Mnemonic> {
+    let m = bip39::Mnemonic::parse_in(bip39::Language::English, mnemonic).ok()?;
+    (m.to_string() == mnemonic).then_some(m)
+}
+
+/// `pq_seed` from a 24-word BIP-39 mnemonic (§4.1, path 1). Other lengths, and any spacing or
+/// case other than the canonical form, are refused.
 pub fn pq_seed_from_mnemonic(mnemonic: &str, passphrase: &str) -> Result<[u8; 32], &'static str> {
-    let m = bip39::Mnemonic::parse_in(bip39::Language::English, mnemonic).map_err(|_| "invalid BIP-39 mnemonic")?;
+    let m = parse_canonical_mnemonic(mnemonic).ok_or("not a canonical BIP-39 mnemonic")?;
     if m.word_count() != 24 {
         return Err("only 24-word mnemonics may derive a pq_seed");
     }

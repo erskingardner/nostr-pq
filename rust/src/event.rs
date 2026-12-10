@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 pub type Tags = Vec<Vec<String>>;
 
+/// Exactly the seven NIP-01 fields; any other or repeated key is `bad_event_json` (§9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Event {
     pub id: String,
     pub pubkey: String,
@@ -28,8 +30,9 @@ pub fn serialize(pubkey: &str, created_at: u64, kind: u64, tags: &Tags, content:
 }
 
 impl Event {
-    /// Parse event JSON. Malformed JSON, wrong field types, and lone UTF-16 surrogates in
-    /// strings (which `serde_json` refuses) are `bad_event_json`.
+    /// Parse event JSON. Malformed JSON, missing, unknown or repeated fields, wrong types,
+    /// integers written with a sign, fraction or exponent, and lone UTF-16 surrogates (all of
+    /// which `serde_json` refuses for this struct) are `bad_event_json`.
     pub fn from_json(json: &str) -> Result<Event, Code> {
         serde_json::from_str(json).map_err(|_| Code::BadEventJson)
     }

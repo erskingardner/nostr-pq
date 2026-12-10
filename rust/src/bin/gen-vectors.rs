@@ -13,7 +13,9 @@ use nostr_pq::code::Code;
 use nostr_pq::consts::{Config, MAX_CLASSICAL_EXP, MAX_INT};
 use nostr_pq::crypto::{MlDsaKey, Randomness, RootKey, schnorr_keypair, x_wing_public, xonly};
 use nostr_pq::daily::{History, sign_daily, verify_daily};
-use nostr_pq::derive::{derive, host_secret, kem_seed, pq_seed_from_mnemonic, root_key, root_seed};
+use nostr_pq::derive::{
+    derive, host_secret, kem_seed, parse_canonical_mnemonic, pq_seed_from_mnemonic, root_key, root_seed,
+};
 use nostr_pq::encoding::b64;
 use nostr_pq::event::{Event, Tags, serialize};
 use nostr_pq::framing::{enc, h, sha256};
@@ -276,11 +278,21 @@ fn derivation(ids: &Ids) -> Value {
         (mn(&[0; 16]), ""),
         (mn(&[0; 24]), ""),
         (bad_checksum, ""),
+        // Non-canonical spellings of the all-zero mnemonic: refused, not normalized.
+        (mn(&[0; 32]).replacen(' ', "  ", 1), ""),
+        (mn(&[0; 32]).replacen("abandon", "Abandon", 1), ""),
+        (format!(" {}", mn(&[0; 32])), ""),
+        (format!("{}\n", mn(&[0; 32])), ""),
+        (mn(&[0; 32]).replace(' ', "\u{3000}"), ""),
+        // The passphrase is NFKD-normalized (BIP-39): composed and decomposed é agree.
+        (mn(&[0; 32]), "caf\u{e9}"),
+        (mn(&[0; 32]), "cafe\u{301}"),
     ];
+    assert_eq!(pq_seed_from_mnemonic(&mn(&[0; 32]), "caf\u{e9}"), pq_seed_from_mnemonic(&mn(&[0; 32]), "cafe\u{301}"));
     let mnemonics: Vec<Value> = mnemonic_cases
         .iter()
         .map(|(m, pass)| {
-            let parsed = bip39::Mnemonic::parse_in(bip39::Language::English, m).ok();
+            let parsed = parse_canonical_mnemonic(m);
             json!({
                 "mnemonic": m, "passphrase": pass,
                 "bip39_seed": parsed.map(|p| hx(&p.to_seed(*pass))),
@@ -1163,6 +1175,212 @@ fn keystate_invalid(ids: &Ids) -> Value {
     n.add("rootsig-purpose-hot", BadRootsig, &cfg, &b.with_opts(|o| o.purpose = Purpose::Hot));
     n.add("rootsig-replayed-new-created-at", BadRootsig, &cfg, &b.with_event(true, |e| e.created_at += 1));
 
+    // Event JSON rules (step 1) that a parsed object can't show.
+    let created = format!("\"created_at\":{T0}");
+    n.add_raw("created-at-minus-zero", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":-0", 1));
+    n.add_raw("created-at-fraction", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":1800000000.0", 1));
+    n.add_raw("created-at-exponent", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":1.8e9", 1));
+    n.add_raw("kind-exponent", BadEventJson, &cfg, &text.replacen("\"kind\":10203", "\"kind\":1.0203e4", 1));
+    n.add_raw("unknown-field", BadEventJson, &cfg, &text.replacen("{", "{\"relay\":\"wss://x\",", 1));
+    n.add_raw("duplicate-key", BadEventJson, &cfg, &text.replacen("{", "{\"content\":\"\",", 1));
+
+    // Structure-step bounds: too many past_root or hot tags fail before any value is read.
+    n.add(
+        "seventeen-past-roots",
+        BadTagStructure,
+        &cfg,
+        &b.with_tags(|t| {
+            t[1][1] = t[1][1].to_uppercase(); // would be bad_encoding if counted later
+            t[2][1] = s("17");
+            let i = idx(t, "root");
+            for j in (0..17).rev() {
+                t.insert(i, vec![s("past_root"), j.to_string(), s("slh-dsa-sha2-256s"), b64(&b.chain.pks[0].pk)]);
+            }
+        }),
+    );
+    n.add(
+        "hot-513-entries",
+        BadTagStructure,
+        &cfg,
+        &b.with_tags(|t| {
+            t.retain(|x| x[0] != "hot");
+            let mut hot: Tags = (0..513)
+                .map(|i| {
+                    let pk = npub(&test_bytes("many", i));
+                    let kid = hx(&key_id(Alg::SchnorrSecp256k1, &pk));
+                    vec![s("hot"), kid, s("schnorr-secp256k1"), b64(&pk), s("active"), (T0 + DAY).to_string()]
+                })
+                .collect();
+            hot.sort_by(|a, b| a[1].cmp(&b[1]));
+            t.extend(hot);
+        }),
+    );
+
+    // Two faults each: the expected code pins the order of two adjacent checks (§9.1).
+    let last_hot = |t: &Tags| t.iter().rposition(|x| x[0] == "hot").unwrap();
+    n.add(
+        "order-json-before-id",
+        BadEventJson,
+        &cfg,
+        &b.with_event(false, |e| {
+            e.tags.push(vec![]);
+            e.id = flip_hex_char(&e.id, 63);
+        }),
+    );
+    n.add(
+        "order-id-before-sig",
+        BadEventId,
+        &cfg,
+        &b.with_event(false, |e| {
+            e.id = flip_hex_char(&e.id, 63);
+            e.sig = flip_hex_char(&e.sig, 100);
+        }),
+    );
+    n.add("order-sig-before-kind", BadEventSig, &cfg, &{
+        let mut e = b.with_opts(|o| o.kind = 10204);
+        e.sig = flip_hex_char(&e.sig, 100);
+        e
+    });
+    n.add(
+        "order-kind-before-content",
+        WrongKind,
+        &cfg,
+        &b.with_opts(|o| {
+            o.kind = 10204;
+            o.content = s("x");
+        }),
+    );
+    n.add("order-content-before-tags", BadContent, &cfg, &{
+        let mut o = b.opts();
+        o.content = s("x");
+        let mut t = b.tags.clone();
+        t.push(tag(&["client", "x"]));
+        b.forge(t, &o)
+    });
+    n.add(
+        "order-structure-before-version",
+        BadTagStructure,
+        &cfg,
+        &b.with_tags(|t| {
+            t[0][1] = s("nostr-pq/v2");
+            t.push(tag(&["client", "x"]));
+        }),
+    );
+    n.add(
+        "order-version-before-encoding",
+        BadVersion,
+        &cfg,
+        &b.with_tags(|t| {
+            t[0][1] = s("nostr-pq/v2");
+            t[1][1] = t[1][1].to_uppercase();
+        }),
+    );
+    n.add(
+        "order-seq-before-root",
+        BadEncoding,
+        &cfg,
+        &b.with_tags(|t| {
+            t[3][1] = s("05");
+            let i = idx(t, "root");
+            t[i][1] = s("slh-dsa-sha2-128s");
+        }),
+    );
+    n.add(
+        "order-root-before-home",
+        UnsupportedAlg,
+        &cfg,
+        &b.with_tags(|t| {
+            let i = idx(t, "root");
+            t[i][1] = s("slh-dsa-sha2-128s");
+            let h = idx(t, "home");
+            t[h][1] = off.clone();
+        }),
+    );
+    n.add(
+        "order-home-before-hot",
+        BadHome,
+        &cfg,
+        &b.with_tags(|t| {
+            let h = idx(t, "home");
+            t[h][1] = off.clone();
+            let i = idx(t, "hot");
+            t[i][1].truncate(15);
+        }),
+    );
+    n.add(
+        "order-values-before-hot-checks",
+        BadEncoding,
+        &cfg,
+        &b.with_tags(|t| {
+            let i = idx(t, "hot");
+            t[i][1] = flip_hex_char(&t[i][1], 15);
+            let l = last_hot(t);
+            t[l][3] = t[l][3].trim_end_matches('=').to_string();
+        }),
+    );
+    n.add("order-rootsig-alg-before-hot-checks", UnsupportedAlg, &cfg, &{
+        let mut e = b.with_tags(|t| {
+            let i = idx(t, "hot");
+            t[i][1] = flip_hex_char(&t[i][1], 15);
+        });
+        let last = e.tags.len() - 1;
+        e.tags[last][1] = s("slh-dsa-sha2-256f");
+        e.resign(&b.host, DET);
+        e
+    });
+    n.add(
+        "order-key-id-before-sorted",
+        KeyIdMismatch,
+        &cfg,
+        &b.with_tags(|t| {
+            let i = idx(t, "hot") + 1;
+            t[i][1] = s("0000000000000000");
+        }),
+    );
+    n.add(
+        "order-entry-by-entry",
+        BadHotStatus,
+        &cfg,
+        &b.with_tags(|t| {
+            let i = idx(t, "hot");
+            t[i][4] = s("paused");
+            let l = last_hot(t);
+            t[l][1] = flip_hex_char(&t[l][1], 15);
+        }),
+    );
+    let mut sunset_now = cfg_default();
+    sunset_now.sunset.insert(Alg::SchnorrSecp256k1, T0);
+    n.add(
+        "order-hot-min-before-sunset",
+        HotMinViolation,
+        &sunset_now,
+        &b.with_tags(|t| {
+            let i = idx(t, "hot");
+            t.insert(i, tag(&["hot_min", "ml-dsa-44"]));
+        }),
+    );
+    n.add(
+        "order-hot-before-identity",
+        KeyIdMismatch,
+        &cfg,
+        &b.with_tags(|t| {
+            let i = hot_idx(t, &s0_pk);
+            t[i][1] = flip_hex_char(&t[i][1], 15);
+            let j = idx(t, "next_root");
+            t[j][1] = flip_hex_char(&t[j][1], 0);
+        }),
+    );
+    n.add("order-identity-before-rootsig", PqIdMismatch, &cfg, &{
+        let mut e = b.with_tags(|t| {
+            let j = idx(t, "next_root");
+            t[j][1] = flip_hex_char(&t[j][1], 0);
+        });
+        let last = e.tags.len() - 1;
+        e.tags[last][2] = flip_b64_char(&e.tags[last][2]);
+        e.resign(&b.host, DET);
+        e
+    });
+
     json!({ "cases": n.cases })
 }
 
@@ -1232,6 +1450,7 @@ fn sequences(ids: &Ids) -> Value {
             (build(&a(2, T0 + DAY, vec![s0(), rv(T0 - 4 * DAY)])), "revocation_dropped"),
             (build(&at_epoch1(a(0, T0 + DAY, vec![s0()]), 2)), "revocation_dropped"),
             (build(&a(2, T0 + DAY, vec![s0(), rv(T0 - 6 * DAY)])), "accepted"),
+            (build(&a(3, T0 + 2 * DAY, vec![s0(), rv(T0 - 6 * DAY)])), "accepted"),
         ],
     ));
 
@@ -1334,8 +1553,15 @@ fn daily(ids: &Ids) -> Value {
     d0_mirror.host_secret = hx(&test_bytes("mirror", 0));
     let mut d0_fork = d0.clone();
     d0_fork.hot[3].time = Some(T0 + 91 * DAY);
+    // Copies hosted by hot keys: a device key (S3) and a retired key (S1).
+    let mut d0_s3 = d0.clone();
+    d0_s3.host_secret = hx(&sk_s(3));
+    let mut d0_s1 = d0.clone();
+    d0_s1.host_secret = hx(&sk_s(1));
     let mut states: BTreeMap<&str, Event> = BTreeMap::new();
-    for (name, input) in [("A", &d0), ("A-mirror", &d0_mirror), ("A-fork", &d0_fork)] {
+    let named =
+        [("A", &d0), ("A-mirror", &d0_mirror), ("A-fork", &d0_fork), ("A-host-S3", &d0_s3), ("A-host-S1", &d0_s1)];
+    for (name, input) in named {
         states.insert(name, input.build_with(&a.chain, &cfg_default()));
     }
 
@@ -1601,6 +1827,93 @@ fn daily(ids: &Ids) -> Value {
     push("ks-malformed-ignored", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag()], None);
     push("tainted-identity", &c, now, &["A", "A-fork"], &[], e, Some(sg), "valid", false, true);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0:2", "x"])], None);
+    push("ks-three-elements-ignored", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
+    let (e, sg) = honest(stranger, T0 + 3600, vec![pq_tag(), tag(&["ks", "0:2"])], None);
+    push("flags-on-invalid", &c, now, &["A"], &[], e, Some(sg), "invalid:not_authorized", true, false);
+    let (e, sg) = honest(sk_s(3), T0 + 90 * DAY, vec![pq_tag()], None);
+    push("tainted-on-invalid", &c, later, &["A", "A-fork"], &[], e, Some(sg), "invalid:after_key_end", false, true);
+
+    // Hosts (§9.2) and attribution rule 2.
+    let (e, sg) = honest(sk_s(3), T0 + 3600, vec![], None);
+    push("device-hosting-copy-untagged", &c, now, &["A", "A-host-S3"], &[], e, Some(sg), "valid", false, false);
+    let (e, sg) = honest(sk_s(1), T0 - 11 * DAY, vec![], None);
+    push("retired-host-untagged", &c, now, &["A", "A-host-S1"], &[], e, Some(sg), "valid_historical", false, false);
+
+    // A sunset configured for a post-quantum algorithm is ignored.
+    let mut pq_sunset = cfg_default();
+    pq_sunset.sunset.insert(Alg::MlDsa44, T0);
+    let (e, sg) = honest(carrier, T0 + 3600, vec![pq_tag()], Some(0));
+    push("pq-sunset-ignored", &pq_sunset, now, &["A"], &[], e, Some(sg), "valid", false, false);
+
+    // Two faults each: the expected code pins the order of step 2 (§10.2).
+    let rs = || tag(&["rootsig", "slh-dsa-sha2-256s", "AAAA"]);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), pq_tag(), rs()], None);
+    push(
+        "order-rootsig-before-pq-id",
+        &c,
+        now,
+        &["A"],
+        &[],
+        e,
+        Some(sg),
+        "invalid:rootsig_in_daily_event",
+        false,
+        false,
+    );
+    let e = resign(
+        {
+            let mut e = pq_fresh.clone();
+            e.tags.insert(0, pq_tag());
+            e.tags.push(tag(&["t", "x"]));
+            e
+        },
+        carrier,
+    );
+    push("order-pq-id-count-before-pqsig", &c, now, &["A"], &[], e, None, "invalid:multiple_pq_id_tags", false, false);
+    let e = resign(
+        {
+            let mut e = pq_fresh.clone();
+            e.tags[0].truncate(2);
+            let p = e.tags.last().unwrap().clone();
+            e.tags.push(p);
+            e
+        },
+        carrier,
+    );
+    push("order-pq-id-shape-before-pqsig", &c, now, &["A"], &[], e, None, "invalid:bad_pq_id_tag", false, false);
+    let (e, _) = honest(carrier, T0 + 3600, vec![], Some(0));
+    let e = resign(
+        {
+            let mut e = e;
+            e.tags.push(tag(&["t", "x"]));
+            e
+        },
+        carrier,
+    );
+    push("order-not-last-before-without-pq-id", &c, now, &["A"], &[], e, None, "invalid:pqsig_not_last", false, false);
+    let (e, _) = honest(carrier, T0 + 3600, vec![], Some(0));
+    let e = resign(
+        {
+            let mut e = e;
+            let l = e.tags.len() - 1;
+            e.tags[l][1].truncate(15);
+            e
+        },
+        carrier,
+    );
+    push(
+        "order-without-pq-id-before-malformed",
+        &c,
+        now,
+        &["A"],
+        &[],
+        e,
+        None,
+        "invalid:pqsig_without_pq_id",
+        false,
+        false,
+    );
 
     // Raw JSON.
     let (e, _) = honest(sk_s(0), T0 + 3600, vec![pq_tag()], None);
@@ -1652,6 +1965,6 @@ fn daily(ids: &Ids) -> Value {
         .collect();
     let states_json: BTreeMap<&str, Value> =
         states.iter().map(|(k, v)| (*k, serde_json::to_value(v).unwrap())).collect();
-    let inputs = json!({ "A": d0, "A-mirror": d0_mirror, "A-fork": d0_fork });
+    let inputs: BTreeMap<&str, &StateInput> = named.into_iter().collect();
     json!({ "key_states": states_json, "key_state_inputs": inputs, "cases": out })
 }
