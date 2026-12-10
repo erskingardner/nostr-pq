@@ -246,6 +246,27 @@ Section 2 logs disagreements found while building the second implementation (M3)
   (~960 KB) with no special cases, and wok already defaults to it. strfry operators change one
   config value. The design still fits typical accounts under 64 KiB.
 
+### D-035 · Clarifications made while writing the reference (M2)
+None of these was a design question; each is the simplest reading that two implementations
+can reproduce exactly. All are now in the wire spec.
+- **Exact check order** for §9.1 (structure before values; values tag by tag; hot checks entry
+  by entry) and §10.2 step 2. *Alternative:* order only by step. *Why:* negative vectors assert
+  one code (D-027), and an event with two faults must give the same code everywhere.
+- **`bad_event_json` is precise:** `created_at` in `0 … 2⁵³−1`, `kind` in `0 … 65535`, tags
+  non-empty arrays of strings, unknown fields ignored.
+- **`revoked_at` may not move later** across states (S5). *Why:* moving it later would
+  re-validate a thief's events dated in between, i.e. a partial un-revocation.
+- **Verifiers track the hosts of the current state** for attribution rule 2 (an untagged event
+  counts only if its key hosts a copy). Reset on accept, extended on duplicate. If several
+  identities qualify, the smallest `pq_id` wins (determinism only; it can't happen honestly).
+- **`bad_pqsig_tag`** is a new daily code for a malformed `pqsig` tag; a well-formed tag with a
+  signature of the wrong length is `bad_pqsig`.
+- **`Host_k` for an invalid scalar does not exist**; producers use the next index.
+- **Malformed `ks` tags are ignored**, and the `stale` / `tainted` flags are reported only once
+  the identity is known.
+- **Vector-only fixed randomness:** vectors may sign with caller-supplied randomness to show
+  that verifiers don't assume determinism (`full-epoch0-mirror`).
+
 ## 2. Implementation disagreements (M3)
 
 *None yet. Each entry: what differed, whether it was a spec gap or a bug, the fix, and the

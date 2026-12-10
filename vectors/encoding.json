@@ -1,0 +1,262 @@
+{
+  "base64": [
+    {
+      "bytes": "",
+      "input": "",
+      "len": null,
+      "valid": true
+    },
+    {
+      "bytes": "00",
+      "input": "AA==",
+      "len": null,
+      "valid": true
+    },
+    {
+      "bytes": "0000",
+      "input": "AAA=",
+      "len": null,
+      "valid": true
+    },
+    {
+      "bytes": "000000",
+      "input": "AAAA",
+      "len": null,
+      "valid": true
+    },
+    {
+      "bytes": null,
+      "input": "AB==",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AAB=",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AAA",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AA=",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "A===",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AAAA====",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AA==AA==",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AA ==",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "AA==\n",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "-_8=",
+      "len": null,
+      "valid": false
+    },
+    {
+      "bytes": "fbff",
+      "input": "+/8=",
+      "len": null,
+      "valid": true
+    },
+    {
+      "bytes": "a84f14cfe040316dd889794be4ed85ce2140f292da5c1db8846bab178e6aa3d8",
+      "input": "qE8Uz+BAMW3YiXlL5O2FziFA8pLaXB24hGurF45qo9g=",
+      "len": 32,
+      "valid": true
+    },
+    {
+      "bytes": null,
+      "input": "qE8Uz+BAMW3YiXlL5O2FziFA8pLaXB24hGurF45qo9g=",
+      "len": 33,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "qE8Uz+BAMW3YiXlL5O2FziFA8pLaXB24hGurF45qo9g",
+      "len": 32,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "qE8Uz+BAMW3YiXlL5O2FziFA8pLaXB24hGurF45qo9h=",
+      "len": 32,
+      "valid": false
+    }
+  ],
+  "decimal": [
+    {
+      "input": "0",
+      "valid": true,
+      "value": 0
+    },
+    {
+      "input": "1",
+      "valid": true,
+      "value": 1
+    },
+    {
+      "input": "10",
+      "valid": true,
+      "value": 10
+    },
+    {
+      "input": "1800000000",
+      "valid": true,
+      "value": 1800000000
+    },
+    {
+      "input": "9007199254740991",
+      "valid": true,
+      "value": 9007199254740991
+    },
+    {
+      "input": "9007199254740992",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "18446744073709551616",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "01",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "00",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "-1",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "+1",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": " 1",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "1 ",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "1.0",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "1e3",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "0x10",
+      "valid": false,
+      "value": null
+    },
+    {
+      "input": "٣",
+      "valid": false,
+      "value": null
+    }
+  ],
+  "description": "canonical hex, base64 and decimal parsing (wire §1)",
+  "hex": [
+    {
+      "bytes": "",
+      "input": "",
+      "len": 0,
+      "valid": true
+    },
+    {
+      "bytes": "0a",
+      "input": "0a",
+      "len": 1,
+      "valid": true
+    },
+    {
+      "bytes": null,
+      "input": "0A",
+      "len": 1,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "0x0a",
+      "len": 2,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "a",
+      "len": 1,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": " 0a",
+      "len": 1,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "0a0b",
+      "len": 1,
+      "valid": false
+    },
+    {
+      "bytes": null,
+      "input": "0g",
+      "len": 1,
+      "valid": false
+    }
+  ],
+  "spec_version": "0.2"
+}
