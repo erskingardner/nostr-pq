@@ -48,15 +48,15 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Alternatives:** XX's illustrative strings (`nostr-pq-id-v1`, `nostr-next-root`); different
   FIPS contexts per purpose.
 - **Why:** one family is easy to audit for uniqueness. Purpose separation is already inside the
-  framed message (`root` / `hot` / `rotation`); `CTX` separates at the primitive level, from
-  other protocols that might reuse a key.
+  framed message (`root` / `hot`); `CTX` separates at the primitive level, from other protocols
+  that might reuse a key.
 
 ### D-008 · Key-state tags in canonical order; unknown tags rejected
 - **Alternatives:** any order; ignoring unknown tags.
 - **Why:** one byte representation per state gives deterministic vectors and simple parsers.
   An ignored unknown tag could carry a future security rule (a policy, say) that old verifiers
   silently drop, so extensions bump `VERSION_TAG` instead. Cost: every extension is a new
-  version (open issue 7).
+  version (open issue 6).
 
 ### D-009 · HKDF `info` is a framed tuple, not the string `"{purpose}/{index}/{alg}"`
 - **Alternatives:** XX's literal string with pinned decimal index and an alg charset without `/`.
@@ -73,24 +73,34 @@ Section 2 logs disagreements found while building the second implementation (M3)
   salt, so the two are independent. 12-word mnemonics are refused (XX: 128-bit entropy is too
   weak under Grover).
 
-### D-011 · `next_root` is mandatory at genesis (XX Open Question 6)
+### D-011 · The standby chain is mandatory at genesis (XX Open Question 6)
 - **Alternatives:** an all-zero placeholder that disables rotation.
 - **Why:** simplest safe option. A placeholder would need a version flag in `pq_id`
-  (mptfire M7) and removes all theft recovery. It costs one extra SLH-DSA keygen at genesis.
+  (mptfire M7) and removes all theft recovery. It costs `N` extra SLH-DSA keygens at genesis.
 
-### D-012 · Rotation receipts only for `j = 1 … e−1`; separate `genesis_root` tag
-- **Alternatives:** a receipt for every `j ≤ e` (XX's wording: "the 1-step rotation receipt …
-  signed by Root_1"); no receipts at all, with future roots hash-chained at genesis.
-- **Why:** at epoch `e`, `rootsig` (by `Root_e`) already authenticates `next_e`, so receipt
-  `e` duplicates it. Leaving it out keeps epoch-1 states at ~42 KB instead of ~82 KB, which
-  fits strfry's 64 KiB default. `genesis_root` is needed because `pq_id`'s preimage needs
-  `Root_0` after rotation; `next_0` is recomputed from `R_1`. Hash-chaining would remove
-  receipt signatures and the epoch ≥ 2 weakness (open issue 2), but it fixes future root
-  algorithms at genesis, contrary to XX's agility goal.
+### D-012 · Standby roots form a hash chain fixed at genesis; no rotation receipts (v0.2)
+- **Picked:** at genesis, create `R_0 … R_N` (all `slh-dsa-sha2-256s`). `next_N = 0³²`,
+  `next_j = H(next-root, alg_{j+1}, pk_{j+1}, next_{j+1})`, and `pq_id` commits to `next_0`. The
+  state at epoch `e` carries `past_root` tags for `R_0 … R_{e−1}`, `root = R_e` and
+  `next_root = next_e`; the verifier hashes back up to `pq_id` (wire §5).
+- **Alternatives:** (A, v0.1) one step of pre-commitment per epoch plus root-signed rotation
+  receipts for `j = 1 … e−1`; (B) A, plus a rule that cached verifiers treat commitments as
+  immutable (`chain_conflict`).
+- **Why:** under A and B, `next_j` for `j ≥ 1` is only as safe as `Root_j`. A thief holding
+  `Root_j` could commit to a root of their own and win the next rotation for any verifier that
+  hadn't cached the old commitment (feedback F-001). With a chain, every standby is fixed by
+  `pq_id`, so holding the current root never lets anyone redirect a rotation. It also removes
+  all receipt signatures: a state's size barely grows with its epoch (~120 B per rotation
+  instead of ~40 KB), so every epoch fits strfry's 64 KiB default.
+- **Cost:** future root algorithms are fixed at genesis, against XX's algorithm-agility goal.
+  The chain has a fixed length (open issue 2). Reviewed with the author 2026-12-10, who chose
+  the chain with the same hash family throughout.
+- **Recovery:** the seed plus the latest state recovers everything. The seed alone also works:
+  rotating to the next standby wins without knowing the old `seq` (it burns a standby).
 
 ### D-013 · `rootsig` signs with `subject = pq_id`; `pqsig` signs with `subject = event.pubkey`
 - **Alternatives:** both bind the outer `pubkey` (mptfire's construction).
-- **Why:** under option (b), key-states must be findable under many keys (D-016). Binding the
+- **Why:** a key-state may be hosted under the home key and any number of mirrors (D-016). Binding the
   outer key would force one 29,792-byte root signature per hosting copy. `pq_id` also makes the
   transcript exactly what a Phase 3 event (`pubkey = pq_id`) would sign. The npub's consent
   still comes from its own outer `sig`. `pqsig` keeps binding the real `pubkey`, so a PQ-signed
@@ -109,13 +119,22 @@ Section 2 logs disagreements found while building the second implementation (M3)
   key-state can't carry `pqsig`, because `rootsig` already makes it PQ-authenticated
   (feedback F-011).
 
-### D-016 · Key-states may be hosted under any pubkey; discovery is `authors = [event.pubkey]`
-- **Alternatives:** host only under a "home" npub and put a host hint in the daily `pq_id` tag;
+### D-016 · One home copy named in the state; mirrors optional (v0.2)
+- **Picked:** the key-state carries `["home", <x-only pubkey>]` under the root signature. The
+  owner publishes every state under that key; daily events carry
+  `["pq_id", <pq_id>, <home>]`. Lookup is `authors = [home hint]`, plus the home named inside
+  any copy found, plus the client's cache; keep the highest valid state. Identical mirrors may
+  be published under any key. Existing users' home is their existing npub; PQ-native accounts
+  use `Host_0 = derive(pq_seed, "host", 0, "schnorr-secp256k1", 32)`.
+- **Alternatives:** (v0.1) every signing key hosts a copy, discovery `authors = [event.pubkey]`;
   an indexed single-letter tag on the key-state; an addressable kind with `d = pq_id`.
-- **Why:** the least new mechanism. It reuses replaceable-event lookup, needs no new indexed tag
-  (whose letter could collide with other NIPs' meanings), and works for PQ carrier keys too. The cost is N copies (open issue 3). A
-  *binding* (npub ↔ `pq_id`) additionally requires the npub to be listed as a hot key, so
-  hosting alone claims nothing.
+- **Why:** one copy to update instead of N (one per device) and a single canonical place to
+  look. Putting `home` under the root signature means a client steered to a stale copy still
+  learns where the canonical one is, and a home key thief can't redirect it. Home has no
+  signing authority. No new indexed tag (whose letter could collide with other NIPs).
+- **Cost:** the jump from "old npub" to "new `pq_id`" is a little odd for existing users, but
+  manageable (author, 2026-12-10). `Host_k` adds a third derivation purpose, which contradicts
+  XX's "only two purposes" (feedback F-020). In Phase 3, home becomes `pq_id` itself.
 
 ### D-017 · `pqsig` events use a carrier key with no authority; no fallback to Schnorr
 - **Why:** in Phases 1–2 every event needs a valid secp256k1 outer signature for legacy relays,
@@ -132,15 +151,21 @@ Section 2 logs disagreements found while building the second implementation (M3)
   root-signed authorization time. 366 days absorbs leap years. Future-dated retirement or
   revocation has no meaning.
 
-### D-020 · One history rule for every non-live key, classical or PQ
-- **Picked:** `created_at ≥ T_end` → invalid; live key → valid; otherwise valid_historical if
-  anchored before `T_end`, else unverified.
-- **Alternatives:** trust retired PQ keys' old events without an anchor (key assumed wiped).
-- **Why:** XX states the rule only for classical keys. The uniform version is simpler and never
-  less safe. Distinguishing "claims to be after end of validity" (invalid) from "claims to be
-  before it, can't prove it" (unverified) implements XX's "unverified, not invalid".
+### D-020 · History rule: anchors are required only where there is reason for doubt (v0.2)
+- **Picked:** `created_at ≥ T_end` → invalid; active key and `now < T_end` → valid; otherwise,
+  if the key is revoked, or is classical and past a configured sunset → valid_historical when
+  anchored before `T_end`, else unverified; any other non-live key → valid_historical.
+- **Alternatives:** (v0.1) require an anchor for every non-live key, classical or PQ; XX's text,
+  which states the rule only for classical keys.
+- **Why:** requiring anchors for every expired or retired key would make most of the network's
+  ordinary history `unverified`, since almost nothing is timestamped today. The rule only matters
+  when someone may hold the key and backdate: after revocation (signals theft) or once classical
+  signatures are presumed forgeable (sunset). Distinguishing "claims to be after end of
+  validity" (invalid) from "claims to be before it, can't prove it" (unverified) implements XX's
+  "unverified, not invalid". Owners moving to PQ-only because they fear secp256k1 should mark
+  classical keys `revoked`, not `retired`.
 
-### D-021 · `hot_min` has no time of its own; v0.1 value is only `ml-dsa-44`
+### D-021 · `hot_min` has no time of its own; its only value is `ml-dsa-44`
 - **Why:** a state with `hot_min` can't have active classical keys, so each classical key's
   `retired_at` / `revoked_at` already marks when classical signing ended. XX's "verifiable
   creation postdates the hot_min state" reduces to the normal `T_end` rule.
@@ -148,14 +173,17 @@ Section 2 logs disagreements found while building the second implementation (M3)
 ### D-022 · Sunset is verifier configuration with no default
 - **Why:** XX leaves the date TBD. Vectors set an explicit test value.
 
-### D-023 · Fork = same `(root_epoch, seq)` with a different state digest; commitments immutable
-- **Picked:** compare the `rootsig` transcript digest `D`, not event ids. For verifiers with a
-  cached state, root chain commitments (`next_j`, `R_j` for `j ≤ min(epochs)`) can never change,
-  not even mid-epoch (`chain_conflict`).
-- **Why:** mirrors and hedged signing produce different event bytes for the same state.
-  Immutable commitments stop an attacker holding `Root_e` from re-committing `next_e` to their
-  own key (open issue 2). Cost: an owner who loses their `Root_{e+1}` backup can't replace the
-  commitment and has lost the ability to rotate.
+### D-023 · Fork = same `(root_epoch, seq)` with a different state digest; a fork taints its epoch (v0.2)
+- **Picked:** compare the `rootsig` transcript digest `D`, not event ids. On a fork, keep the
+  current state and mark its epoch tainted. Later states in the same epoch are accepted but the
+  taint stays until a state with a higher `root_epoch` is accepted. Signers MUST never sign two
+  different states with the same `(root_epoch, seq)` (wire §8.3).
+- **Alternatives:** (v0.1) also reject any change to cached chain commitments
+  (`chain_conflict`); freezing the identity entirely on a fork; ignoring forks.
+- **Why:** mirrors and hedged signing produce different event bytes for the same state. With the
+  hash chain (D-012) commitments can't change, so `chain_conflict` is gone. A fork means the
+  current root is in two hands; only a rotation (which needs the next standby) shows which one
+  is the owner's, so a higher `seq` alone doesn't clear the warning.
 
 ### D-024 · Revoked entries are permanent across states; retired entries may be dropped
 - **Why:** XX says revoked keys MUST be retained. Checking it against the cached state stops a
@@ -163,20 +191,22 @@ Section 2 logs disagreements found while building the second implementation (M3)
 
 ### D-025 · `kem` tag optional; no KEM index on the wire
 - **Why:** signing-only accounts are valid. Restoring old KEM keys works by trying `kem/0 … k`
-  against the published key. Recording `k` would leak the rotation count (open issue 8).
+  against the published key. Recording `k` would leak the rotation count (open issue 7).
 
-### D-026 · Limits: `MAX_ROOT_EPOCH = 16`, `MAX_HOT_KEYS = 512`
-- **Why:** bounded verification work (each receipt costs one SLH-DSA verify), per mptfire's
-  "bound the chain" nit. Relay event-size limits bind long before these do.
+### D-026 · Limits: `MAX_ROOT_EPOCH = 16` (also the max chain length), `DEFAULT_CHAIN_LEN = 10`, `MAX_HOT_KEYS = 512`
+- **Why:** bounded verification work (each epoch costs one hash), per mptfire's "bound the
+  chain" nit. Relay event-size limits bind long before these do. The author asked for at least
+  5–10 standby roots; each costs one SLH-DSA keygen at genesis and nothing on the wire until used.
 
 ### D-027 · Reason codes and check order are normative
 - **Why:** negative vectors should assert *why* an input is rejected, not just *that* it is.
   Otherwise an implementation that rejects for the wrong reason passes. Each negative vector
   contains a single fault.
 
-### D-028 · Relay policy: revoked key + `unverified` → reject; expired or retired + `unverified` → accept
-- **Why:** revocation signals possible compromise, which makes backdated forgeries likely.
-  Expiry and clean retirement don't, and legitimate old events keep circulating.
+### D-028 · Relay policy: reject every `unverified`; accept `valid` and `valid_historical`
+- **Why:** under D-020 `unverified` arises only with reason for doubt (a revoked key, or a
+  classical key past sunset, without an anchor), where backdated forgeries are likely. Ordinary
+  expired or retired keys' events are `valid_historical`, so legitimate old events keep circulating.
 
 ### D-029 · Library versions pinned exactly (M0, approved 2026-12-10)
 - `slh-dsa 0.2.0`, `ml-dsa 0.1.3`, `ml-kem 0.3.7`, `x-wing 0.1.1`, `hkdf 0.13.0`, `sha2 0.11.3`,
@@ -193,6 +223,18 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Alternatives:** `nostr-pq/v1-draft.N` in-band.
 - **Why:** nothing is deployed; only local test relays and generated keys are used. The bytes
   get re-labelled once, when this becomes a companion NIP.
+
+### D-032 · `home` and daily `pq_id` tag shapes (v0.2)
+- **Picked:** key-state `["home", <hex 32>]`, exactly one, a valid x-only point. Daily
+  `["pq_id", <pq_id>, <home>]`, exactly three elements.
+- **Alternatives:** a relay hint as a third element; home as an optional tag defaulting to
+  the outer pubkey.
+- **Why:** a mandatory, root-signed home avoids a default rule that depends on which copy you
+  happened to fetch. Relay hints are left to NIP-65 / outbox.
+
+### D-033 · No `alt` tag on key-states (v0.2)
+- **Alternatives:** allow one NIP-31 `alt` tag as an exception to strict tags.
+- **Why:** strict means strict (author, 2026-12-10). One exception invites more.
 
 ## 2. Implementation disagreements (M3)
 
