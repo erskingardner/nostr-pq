@@ -75,5 +75,5 @@ RELAY=ws://127.0.0.1:7779 demo/run.sh
 The policy state lives in `/app/state` in the container. Mount a volume there to keep it.
 
 **Local relays only.** Kind 10203 collides with a different format (PR #2434) on the live
-network. Bind to `127.0.0.1`, and pass `--kind` to both `pq` and `pq-policy` to try another
+network. Bind to `127.0.0.1`, and pass `--kind` to both `naq` and `pq-policy` to try another
 kind.

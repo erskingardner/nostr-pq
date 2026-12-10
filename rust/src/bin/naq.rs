@@ -1,4 +1,5 @@
-//! `pq`: a CLI signer for nostr-pq identities (wire §12). For local testing with generated keys.
+//! `naq`: a CLI signer for nostr-pq identities (wire §12), named for nak, the nostr army knife.
+//! For local testing with generated keys.
 //!
 //! Three kinds of file, all plain JSON written with mode 0600 (no encryption: test keys only):
 //!
@@ -11,7 +12,7 @@
 //!   an ML-DSA-44 key, plus the identity it posts for once authorized.
 //!
 //! Commands that change the key-state print the new event as one JSON line on stdout; publish
-//! it with any client, e.g. `pq authorize … | nak event ws://localhost:7777`.
+//! it with any client, e.g. `naq authorize … | nak event ws://localhost:7777`.
 
 use nostr_pq::Alg;
 use nostr_pq::consts::{Config, DEFAULT_CHAIN_LEN, DEFAULT_KIND_KEY_STATE, MAX_CLASSICAL_EXP, MAX_ROOT_EPOCH};
@@ -30,7 +31,7 @@ use std::process::exit;
 const DAY: u64 = 86_400;
 const RND: Randomness = Randomness::Hedged;
 
-const USAGE: &str = "usage: pq <command> [options]
+const USAGE: &str = "usage: naq <command> [options]
 
   genesis   --signer F --backup F [--home-secret HEX] [--chain-len N] [--standby-seed]
             [--mnemonic WORDS] [--kem] [--days N]
@@ -100,7 +101,7 @@ fn write_json<T: Serialize>(path: &str, value: &T) {
 // ---------------------------------------------------------------- small helpers
 
 fn die(msg: &str) -> ! {
-    eprintln!("pq: {msg}");
+    eprintln!("naq: {msg}");
     exit(1)
 }
 
@@ -183,7 +184,7 @@ fn root_pubkey(seed: &[u8; 32], j: u64) -> (RootKey, PubKey) {
 fn chain_pubkeys(b: &BackupFile) -> Vec<PubKey> {
     let pq_seed: [u8; 32] = unhex(&b.pq_seed, "pq_seed");
     let standby: [u8; 32] = b.standby_seed.as_deref().map_or(pq_seed, |s| unhex(s, "standby_seed"));
-    eprintln!("pq: deriving {} SLH-DSA roots…", b.chain_len + 1);
+    eprintln!("naq: deriving {} SLH-DSA roots…", b.chain_len + 1);
     (0..=b.chain_len).map(|j| root_pubkey(if j == 0 { &pq_seed } else { &standby }, j).1).collect()
 }
 
@@ -224,7 +225,7 @@ impl SignerFile {
         self.state = serde_json::from_str(&ev.to_json()).unwrap();
         write_json(path, self);
         println!("{}", ev.to_json());
-        eprintln!("pq: key-state epoch {} seq {} ({} bytes)", next.root_epoch, next.seq, ev.to_json().len());
+        eprintln!("naq: key-state epoch {} seq {} ({} bytes)", next.root_epoch, next.seq, ev.to_json().len());
     }
 }
 
@@ -238,7 +239,7 @@ fn device_key(dev: &DeviceFile, which: &str) -> (Alg, Vec<u8>) {
 }
 
 fn ml_dsa_key(dev: &DeviceFile) -> MlDsaKey {
-    let xi = dev.ml_dsa_xi.as_deref().unwrap_or_else(|| die("device has no ML-DSA key (pq device --ml-dsa)"));
+    let xi = dev.ml_dsa_xi.as_deref().unwrap_or_else(|| die("device has no ML-DSA key (naq device --ml-dsa)"));
     MlDsaKey::from_xi(&unhex(xi, "ml_dsa_xi"))
 }
 
@@ -320,8 +321,8 @@ fn genesis(ctx: &Ctx, mut a: Args) {
     };
     write_json(&backup_path, &BackupFile { pq_id: hex::encode(pq_id), ..backup });
     signer.publish(ctx, &signer_path, &state, None);
-    eprintln!("pq: pq_id {}  home {}", hex::encode(pq_id), hex::encode(home));
-    eprintln!("pq: move {backup_path} offline; the signer needs only {signer_path}");
+    eprintln!("naq: pq_id {}  home {}", hex::encode(pq_id), hex::encode(home));
+    eprintln!("naq: move {backup_path} offline; the signer needs only {signer_path}");
 }
 
 /// Commands that edit the current state: load, apply `edit`, bump `seq`, publish.
@@ -348,7 +349,7 @@ fn authorize(ctx: &Ctx, mut a: Args) {
         if s.hot.iter().any(|k| k.key_id() == key.key_id()) {
             die("that key is already listed");
         }
-        eprintln!("pq: authorizing {} key {}", key.alg.id(), hex::encode(key.key_id()));
+        eprintln!("naq: authorizing {} key {}", key.alg.id(), hex::encode(key.key_id()));
         s.hot.push(key);
         ids = (hex::encode(s.pq_id), hex::encode(s.home));
     });
@@ -431,9 +432,9 @@ fn rotate(ctx: &Ctx, mut a: Args) {
                 status: Status::Active { exp: Some(ctx.now + lifetime) },
             });
             signer.home_secret = hex::encode(secret);
-            eprintln!("pq: home moved to {}", hex::encode(s.home));
+            eprintln!("naq: home moved to {}", hex::encode(s.home));
         }
-        eprintln!("pq: rotated to epoch {e}");
+        eprintln!("naq: rotated to epoch {e}");
     });
 }
 
@@ -473,7 +474,7 @@ fn note(ctx: &Ctx, mut a: Args) {
     };
     let mut tags = vec![];
     if !untagged {
-        let (Some(id), Some(home)) = (pq_id, home) else { die("device isn't authorized yet (pq authorize)") };
+        let (Some(id), Some(home)) = (pq_id, home) else { die("device isn't authorized yet (naq authorize)") };
         tags.push(vec!["pq_id".into(), id, home]);
     }
     let ev = sign_daily(&carrier, created_at, 1, tags, content, pq.as_ref(), RND);

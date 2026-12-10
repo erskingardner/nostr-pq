@@ -13,9 +13,9 @@ KIND=${KIND:-10203}
 work=$(mktemp -d "${TMPDIR:-/tmp}/nostr-pq-demo.XXXXXX")
 echo "work dir: $work"
 
-(cd "$root/rust" && cargo build -q --release --bin pq --bin pq-policy)
+(cd "$root/rust" && cargo build -q --release --bin naq --bin pq-policy)
 bin="$root/rust/target/release"
-pq() { "$bin/pq" "$@" --kind "$KIND"; }
+naq() { "$bin/naq" "$@" --kind "$KIND"; }
 command -v nak >/dev/null || { echo "needs nak on PATH"; exit 1; }
 
 start_wok() {
@@ -65,7 +65,7 @@ cd "$work"
 echo
 echo "== genesis: Alice has an existing npub (her home key); the signer holds Root_0 + home"
 nak key generate </dev/null >alice.sec
-pq genesis --signer signer.json --backup backup.json --home-secret "$(cat alice.sec)" --kem \
+naq genesis --signer signer.json --backup backup.json --home-secret "$(cat alice.sec)" --kem \
   --chain-len 3 >ks0.json
 publish "key-state seq 0" ks0.json ok
 nak event -c "legacy note from Alice's npub" --sec "$(cat alice.sec)" </dev/null >legacy.json
@@ -73,43 +73,43 @@ publish "legacy note from home (rule 2)" legacy.json ok
 
 echo
 echo "== devices: a phone with a Schnorr key, a laptop with ML-DSA-44"
-pq device --out phone.json >/dev/null
-pq device --out laptop.json --ml-dsa >/dev/null
-pq authorize --signer signer.json --device phone.json >ks1.json
+naq device --out phone.json >/dev/null
+naq device --out laptop.json --ml-dsa >/dev/null
+naq authorize --signer signer.json --device phone.json >ks1.json
 publish "key-state seq 1 (+ phone)" ks1.json ok
-pq authorize --signer signer.json --device laptop.json --key ml-dsa >ks2.json
+naq authorize --signer signer.json --device laptop.json --key ml-dsa >ks2.json
 publish "key-state seq 2 (+ laptop, PQ)" ks2.json ok
-pq note --device phone.json --content "gm from my phone" >n1.json
+naq note --device phone.json --content "gm from my phone" >n1.json
 publish "phone note, tagged" n1.json ok
-pq note --device laptop.json --key ml-dsa --content "gm, post-quantum" >n2.json
+naq note --device laptop.json --key ml-dsa --content "gm, post-quantum" >n2.json
 publish "laptop note with pqsig (carrier key outside)" n2.json ok
-pq note --device phone.json --untagged --content "forgot the tag" >n3.json
+naq note --device phone.json --untagged --content "forgot the tag" >n3.json
 publish "phone note, untagged (not attributed; legacy)" n3.json ok
 
 echo
 echo "== attacks"
-pq device --out mallory.json >/dev/null
-pq note --device mallory.json --pq-id "$(field phone.json "['pq_id']")" \
+naq device --out mallory.json >/dev/null
+naq note --device mallory.json --pq-id "$(field phone.json "['pq_id']")" \
   --home "$(field phone.json "['home']")" --content "I am Alice" >m1.json
 publish "stranger claims Alice's pq_id" m1.json "not_authorized"
 publish "replay of key-state seq 1" ks1.json "downgrade"
 
 echo
 echo "== the phone is stolen: revoke it"
-pq revoke --signer signer.json --device phone.json >ks3.json
+naq revoke --signer signer.json --device phone.json >ks3.json
 publish "key-state seq 3 (phone revoked)" ks3.json ok
 sleep 1
-pq note --device phone.json --content "thief, now" >t1.json
+naq note --device phone.json --content "thief, now" >t1.json
 publish "thief posts with the phone key" t1.json "after_key_end"
-pq note --device phone.json --content "thief, backdated" --created-at $(($(date +%s) - 3600)) >t2.json
+naq note --device phone.json --content "thief, backdated" --created-at $(($(date +%s) - 3600)) >t2.json
 publish "thief backdates before the revocation" t2.json "unverified"
 
 echo
 echo "== the signer may be compromised too: rotate to Root_1 from the offline backup"
-pq rotate --signer signer.json --backup backup.json --new-home >ks4.json
+naq rotate --signer signer.json --backup backup.json --new-home >ks4.json
 publish "key-state epoch 1 under a new home" ks4.json ok
 publish "old epoch-0 state replayed" ks2.json "downgrade"
-pq note --device laptop.json --key ml-dsa --content "still me after rotation" >n4.json
+naq note --device laptop.json --key ml-dsa --content "still me after rotation" >n4.json
 publish "laptop note after rotation" n4.json ok
 
 if [ -n "${wok_pid:-}" ]; then
@@ -122,6 +122,6 @@ if [ -n "${wok_pid:-}" ]; then
 fi
 
 echo
-pq show --signer signer.json
+naq show --signer signer.json
 echo
 if [ "$fails" -eq 0 ]; then echo "demo: all steps behaved as expected"; else echo "demo: $fails step(s) FAILED"; exit 1; fi
