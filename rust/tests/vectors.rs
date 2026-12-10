@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 fn load(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vectors").join(name);
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(v["spec_version"], "0.2", "{name}: vectors are for a different spec version");
+    assert_eq!(v["spec_version"], "0.3", "{name}: vectors are for a different spec version");
     v
 }
 fn arr(v: &Value) -> &Vec<Value> {

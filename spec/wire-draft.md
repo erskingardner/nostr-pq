@@ -1,6 +1,6 @@
 # Nostr PQ Rotatable Identities: Provisional Wire Specification
 
-**Version 0.2** · 2026-12-10 · status: provisional, unimplemented
+**Version 0.3** · 2026-12-10 · status: provisional, unimplemented
 
 This document pins the bytes that the architecture draft
 [NIP-XX](https://github.com/nostr-protocol/nips/pull/2566) (`XX.md`) leaves open, for
@@ -71,8 +71,7 @@ gives one canonical form that both implementations can check without a special d
 
 ### 1.3 Decimal integers
 
-Used for `root_epoch`, `seq`, `exp`, `retired_at`, `revoked_at`, `past_root` indices, and
-both halves of `ks`. A decimal string is canonical iff it matches `^(0|[1-9][0-9]*)$` and
+Used for `root_epoch`, `seq`, `exp`, `retired_at`, `revoked_at`, and both values of `ks`. A decimal string is canonical iff it matches `^(0|[1-9][0-9]*)$` and
 its value is ≤ `MAX_INT`. No sign, no leading zeros, no whitespace.
 *Rationale: one parse rule. 2⁵³ − 1 is exact in every JSON stack, JavaScript included.*
 
@@ -302,19 +301,24 @@ order, a wrong element count, or a non-canonical encoding is a reject.
 | 2 | `["pq_id", <hex 32>, <hex 1: nonce>]` | exactly 1 | |
 | 3 | `["root_epoch", <dec e>]` | exactly 1 | `0 ≤ e ≤ MAX_ROOT_EPOCH` |
 | 4 | `["seq", <dec>]` | exactly 1 | |
-| 5 | `["past_root", <dec j>, <alg_j>, <b64 pk_j>]` | exactly `e`, for `j = 0 … e−1` ascending | roots already rotated away from; `j = 0` is the genesis root |
+| 5 | `["past_root", <alg_j>, <b64 pk_j>]` | exactly `e`, in order `j = 0 … e−1` | roots already rotated away from; the first is the genesis root |
 | 6 | `["root", <alg_e>, <b64 pk_e>]` | exactly 1 | the current root `R_e` |
 | 7 | `["next_root", <hex next_e>]` | exactly 1 | commitment to the remaining standbys; `CHAIN_END` when none remain |
 | 8 | `["home", <hex 32>]` | exactly 1 | the home key (§7.6); MUST be a valid x-only point |
 | 9 | `["kem", "x-wing", <b64 pk>]` | 0 or 1 | encryption key |
 | 10 | `["hot_min", <alg>]` | 0 or 1 | only `ml-dsa-44` is allowed |
-| 11 | `["hot", <hex key_id>, <alg>, <b64 pk>, <status>, (<dec time>)]` | 0 … `MAX_HOT_KEYS`, sorted by `key_id` ascending, no duplicate `key_id` | §7.4 |
-| 12 | `["rootsig", <alg_e>, <b64 sig>]` | exactly 1, last | §8 |
+| 11 | `["hot", <alg>, <b64 pk>, <status>, (<dec time>)]` | 0 … `MAX_HOT_KEYS`, sorted by `key_id` (§6, computed) ascending, no two with the same `key_id` | §7.4 |
+| 12 | `["rootsig", <b64 sig>]` | exactly 1, last | §8; signed by the current root, with its algorithm |
 
 A key-state MUST NOT contain `pqsig` tags.
 
 Allowed values: root algorithms `{slh-dsa-sha2-256s}`; hot algorithms
 `{schnorr-secp256k1, ml-dsa-44}`; kem algorithms `{x-wing}`; `hot_min` values `{ml-dsa-44}`.
+
+The format carries nothing a verifier can compute: a root's position in the chain is its
+position among the `past_root` tags, `rootsig` uses the current root's algorithm, and a hot key's
+`key_id` is computed from `(alg, pk)`. Redundant fields would each need a consistency check and
+an error case. *(DECISIONS D-036.)*
 
 ### 7.3 Why canonical order and strict tags
 
@@ -326,9 +330,12 @@ verifiers would silently drop. Extensions bump `VERSION_TAG`. *(DECISIONS D-008.
 
 ### 7.4 `hot` entries
 
-`["hot", key_id, alg, b64(pk), status, time?]`
+`["hot", alg, b64(pk), status, time?]`
 
-- `key_id` MUST equal §6 recomputed from `(alg, pk)`, else `key_id_mismatch`.
+- Entries are sorted by their computed `key_id` (§6), strictly ascending, so no two entries
+  share a `key_id` (`hot_not_sorted`). That keeps `pqsig` lookups by `key_id` unambiguous. A
+  producer whose new key collides with a listed `key_id` (probability about 2⁻⁶⁴ per pair)
+  generates another key.
 - `pk` MUST have the exact length for `alg`. A Schnorr `pk` MUST be a valid x-only point
   (`lift_x` succeeds), else `bad_hot_pk`.
 - `status` is one of:
@@ -339,7 +346,7 @@ verifiers would silently drop. Extensions bump `VERSION_TAG`. *(DECISIONS D-008.
 | `retired` | `retired_at`: REQUIRED | `retired_at ≤ created_at` |
 | `revoked` | `revoked_at`: REQUIRED | `revoked_at ≤ created_at` |
 
-- Tag length is 6 when `time` is present and 5 when it is absent.
+- Tag length is 5 when `time` is present and 4 when it is absent.
 - If `hot_min` is present, no `active` entry may have a classical `alg` (`hot_min_violation`).
 - **Sunset:** verifiers are configured with an optional `sunset[alg]` timestamp per classical
   algorithm (XX.md leaves the date TBD; this version ships with no default). Entries for
@@ -361,7 +368,7 @@ and is `+∞` if none apply.
 
 At epoch `e`, the state reveals `R_0 … R_{e−1}` (`past_root`), `R_e` (`root`) and `next_e`
 (`next_root`). That is everything §5.4 needs to hash back up to `pq_id`. Each rotation adds
-one ~120-byte `past_root` tag, so a state's size barely depends on its epoch.
+one ~125-byte `past_root` tag, so a state's size barely depends on its epoch.
 
 No rotation receipts and no signatures by past roots are needed: every standby is fixed by
 `pq_id` from genesis, so someone holding the current root cannot redirect the chain to a
@@ -406,15 +413,15 @@ carries no authority.
     ["pq_id", "<hex 32>", "01"],
     ["root_epoch", "1"],
     ["seq", "7"],
-    ["past_root", "0", "slh-dsa-sha2-256s", "<b64 64 B>"],
+    ["past_root", "slh-dsa-sha2-256s", "<b64 64 B>"],
     ["root", "slh-dsa-sha2-256s", "<b64 64 B>"],
     ["next_root", "<hex 32>"],
     ["home", "<hex 32>"],
     ["kem", "x-wing", "<b64 1216 B>"],
-    ["hot", "0c1f…", "schnorr-secp256k1", "<b64 32 B>", "active", "1827828000"],
-    ["hot", "5a90…", "ml-dsa-44", "<b64 1312 B>", "active"],
-    ["hot", "e3d2…", "schnorr-secp256k1", "<b64 32 B>", "revoked", "1796200000"],
-    ["rootsig", "slh-dsa-sha2-256s", "<b64 29792 B>"]
+    ["hot", "schnorr-secp256k1", "<b64 32 B>", "active", "1827828000"],
+    ["hot", "ml-dsa-44", "<b64 1312 B>", "active"],
+    ["hot", "schnorr-secp256k1", "<b64 32 B>", "revoked", "1796200000"],
+    ["rootsig", "<b64 29792 B>"]
   ],
   "content": "",
   "id": "…", "sig": "…"
@@ -434,7 +441,9 @@ subject = pq_id (hex)  if P = root
           E.pubkey     if P = hot
 D       = SHA-256(serialize(subject, E.created_at, E.kind, tags', E.content))
 M       = enc("nostr-pq-v1/sig", P, alg, key_id_bytes, D)
-          where key_id_bytes = the 8 raw bytes of key_id for P = hot, and empty for P = root
+          where alg is the signing key's algorithm (the current root's for P = root, the hot
+          key's for P = hot), and key_id_bytes = the 8 raw bytes of key_id for P = hot, empty
+          for P = root
 sig     = Sign(sk, M, ctx = CTX)      # FIPS 205 slh_sign / FIPS 204 ML-DSA.Sign, pure mode
 ```
 
@@ -473,23 +482,28 @@ compromise (§9.2 S4) and can only be cleared by rotating.
 ### 9.1 Stateless validation
 
 Input: event `S` and verifier configuration (`KIND_KEY_STATE`, `sunset` map). Output: a parsed
-state, or the reason code of the **first** failing check. Checks run in exactly the order below.
+state, or a reason code.
+
+**What is normative.** Whether `S` is accepted or rejected is normative. The reason codes and
+the order below are RECOMMENDED: they make verifiers easy to compare against the shared vectors
+(which assert codes in this order), but a verifier MAY check in another order, for example
+cheapest first, and report another code for an input with several faults. *(DECISIONS D-037.)*
 
 1. **NIP-01.**
-   - `bad_event_json`: the event is not a JSON object with **exactly** the seven keys `id`,
-     `pubkey`, `created_at`, `kind`, `tags`, `content` and `sig`, each once (unknown or repeated
-     keys are rejected; keys are compared after JSON unescaping, so `"\u0069d"` is `id`), where
-     `id`, `pubkey`, `sig` and `content` are strings; `created_at`
-     and `kind` are numbers written as plain digits (`^(0|[1-9][0-9]*)$` in the JSON text: no
-     sign, fraction or exponent) with `created_at ≤ MAX_INT` and `kind ≤ 65535`; and `tags` is
-     an array of **non-empty** arrays of strings. Also `bad_event_json`: invalid JSON, input
-     that is not valid UTF-8, and any string containing an unpaired UTF-16 surrogate.
+   - `bad_event_json`: the input is not a NIP-01 event: a JSON object with string `id`,
+     `pubkey`, `sig` and `content`, integer `created_at` in `0 … MAX_INT` and `kind` in
+     `0 … 65535`, and `tags` an array of non-empty arrays of strings; or it is not valid UTF-8,
+     or a string has an unpaired UTF-16 surrogate. These bounds are normative, because values
+     outside them serialize differently across languages and so change the event `id`.
+     How the JSON is *spelled* is NIP-01's business, not this spec's. Verifiers SHOULD be strict
+     about it too: reject unknown or repeated keys, and integers written with a sign, fraction or
+     exponent. Vectors for spelling are marked advisory (a lenient parser may accept them).
    - `bad_event_id`: `id` is not canonical 64-character hex, or differs from §1.4.
    - `bad_event_sig`: `pubkey` is not canonical 64-character hex or not a valid x-only point,
      `sig` is not canonical 128-character hex, or BIP-340 verification of `sig` over `id` fails.
 2. **Kind and content.** `S.kind == KIND_KEY_STATE` (`wrong_kind`); `S.content == ""`
    (`bad_content`).
-3. **Tags.** First the structure, then each tag's values in tag order.
+3. **Tags.** First the structure, then each tag's values in tag order (recommended order).
    1. Structure (`bad_tag_structure`): the sequence of tag names matches §7.2 (names, order,
       cardinalities, `pqsig` and unknown names forbidden), and every tag has the element count
       in the table below. In this step `past_root` may appear 0 to `MAX_ROOT_EPOCH` times and
@@ -503,34 +517,33 @@ state, or the reason code of the **first** failing check. Checks run in exactly 
 | `pq_id` | 64-hex (`bad_encoding`); nonce 2-hex (`bad_encoding`) |
 | `root_epoch` | decimal (`bad_encoding`); `≤ MAX_ROOT_EPOCH` and equal to the number of `past_root` tags (`bad_tag_structure`) |
 | `seq` | decimal (`bad_encoding`) |
-| `past_root` (j-th, from 0) | index decimal (`bad_encoding`); index `= j` (`bad_tag_structure`); alg allowed for roots (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`) |
+| `past_root` | alg allowed for roots (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`) |
 | `root` | alg allowed for roots (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`) |
 | `next_root` | 64-hex (`bad_encoding`) |
 | `home` | 64-hex (`bad_encoding`); valid x-only point (`bad_home`) |
 | `kem` | alg allowed for KEM (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`) |
 | `hot_min` | value allowed for `hot_min` (`unsupported_alg`) |
-| `hot` | `key_id` 16-hex (`bad_encoding`); alg allowed for hot keys (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`); `time`, if present, decimal (`bad_encoding`). `status` is checked in step 4 |
-| `rootsig` | alg allowed for roots (`unsupported_alg`); equal to the `root` alg (`bad_tag_structure`); signature base64 of the alg's length (`bad_encoding`) |
+| `hot` | alg allowed for hot keys (`unsupported_alg`); pk base64 of the alg's length (`bad_encoding`); `time`, if present, decimal (`bad_encoding`). `status` is checked in step 4 |
+| `rootsig` | signature base64 of the current root algorithm's length (`bad_encoding`) |
 
-   Element counts (tag name included): `v`, `root_epoch`, `seq`, `next_root`, `home`, `hot_min`:
-   2; `pq_id`, `root`, `kem`, `rootsig`: 3; `past_root`: 4; `hot`: 5 or 6.
+   Element counts (tag name included): `v`, `root_epoch`, `seq`, `next_root`, `home`, `hot_min`,
+   `rootsig`: 2; `pq_id`, `root`, `kem`, `past_root`: 3; `hot`: 4 or 5.
 
 4. **Hot entries**, one entry at a time in tag order; for each entry, these checks in order:
-   1. `key_id_mismatch`: `key_id` differs from §6 recomputed from `(alg, pk)`.
-   2. `bad_hot_pk`: a Schnorr `pk` is not a valid x-only point.
-   3. `hot_not_sorted`: `key_id` is not strictly greater than the previous entry's (this also
-      catches duplicates).
-   4. `bad_hot_status`: `status` is not `active`, `retired` or `revoked`, or a `retired` /
+   1. `bad_hot_pk`: a Schnorr `pk` is not a valid x-only point.
+   2. `hot_not_sorted`: the entry's `key_id` (§6) is not strictly greater than the previous
+      entry's (this also catches duplicates and `key_id` collisions).
+   3. `bad_hot_status`: `status` is not `active`, `retired` or `revoked`, or a `retired` /
       `revoked` entry has no `time`.
-   5. `exp_missing`: an `active` classical entry has no `exp`.
-   6. `exp_too_long`: an `active` classical entry has `exp > created_at + MAX_CLASSICAL_EXP`.
-   7. `time_after_created_at`: `retired_at` or `revoked_at` is greater than `created_at`.
-   8. `hot_min_violation`: `hot_min` is present and the entry is `active` and classical.
-   9. `sunset_violation`: the entry is `active` and classical, `sunset[alg]` is configured, and
+   4. `exp_missing`: an `active` classical entry has no `exp`.
+   5. `exp_too_long`: an `active` classical entry has `exp > created_at + MAX_CLASSICAL_EXP`.
+   6. `time_after_created_at`: `retired_at` or `revoked_at` is greater than `created_at`.
+   7. `hot_min_violation`: `hot_min` is present and the entry is `active` and classical.
+   8. `sunset_violation`: the entry is `active` and classical, `sunset[alg]` is configured, and
       `created_at ≥ sunset[alg]`.
 5. **Identity** per §5.4: `pq_id_mismatch`, `pq_id_on_curve`, `pq_id_nonce_not_minimal`.
-6. **Root signature:** `rootsig` verifies under `R_e` over `M` with `P = root` (§8.1), else
-   `bad_rootsig`.
+6. **Root signature:** `rootsig` verifies under `R_e` with `R_e`'s algorithm over `M` with
+   `P = root` (§8.1), else `bad_rootsig`.
 
 Steps 1–5 are cheap and run before the SLH-DSA verification.
 
@@ -538,27 +551,28 @@ Steps 1–5 are cheap and run before the SLH-DSA verification.
 
 A verifier keeps at most one **current state** `C` per `pq_id`: the highest valid state seen,
 with its `(root_epoch, seq)`, state digest and revoked entries, plus at most one
-**tainted epoch** marker and the set of hosts (below). States are ordered lexicographically by `(root_epoch, seq)`, so a
+**tainted epoch** marker and a **`home_seen`** flag: whether some copy of `C` received so far
+was published under `C`'s home key (`pubkey == home`). On accepting `S` as the new `C`:
+`home_seen` is whether `S.pubkey` is its home (S2), or (S5) that, or the previous `home_seen` if
+`S` names the same home as the previous `C`. Carrying it over is safe because only the
+identity's own root signs a newer state; resetting it would make the home key's untagged events
+flap to `not_pq` whenever a mirror delivers a new state before the home copy. States are ordered lexicographically by `(root_epoch, seq)`, so a
 higher `root_epoch` wins regardless of `seq`. `created_at` plays no part in ordering.
 
 On receiving a candidate `S` (from the home copy, a mirror, or any other host):
 
-- S1. Run §9.1. On failure, the result is `rejected:<code>`. `C` is unchanged, and the
+- S1. Run §9.1. On failure, the result is `rejected` (with the §9.1 code). `C` is unchanged, and the
   candidate is treated as *unavailability*, not as a state change.
 - S2. If there is no `C`: accept `S` (`accepted`).
 - S3. If `(S.e, S.seq) < (C.e, C.seq)`: `ignored_downgrade`; `C` unchanged.
-- S4. If `(S.e, S.seq) == (C.e, C.seq)`: if the state digests are equal, `duplicate`;
-  otherwise `fork`. On a fork, `C` is unchanged and epoch `C.e` becomes **tainted**. The
+- S4. If `(S.e, S.seq) == (C.e, C.seq)`: if the state digests are equal, `duplicate`
+  (and if `S.pubkey` is `C`'s home, set `home_seen`); otherwise `fork`. On a fork, `C` is unchanged and epoch `C.e` becomes **tainted**. The
   verifier SHOULD retain both states as evidence.
 - S5. If `(S.e, S.seq) > (C.e, C.seq)`: every `revoked` entry in `C` must appear in `S` as
   `revoked` with the same `alg` and `pk` and a `revoked_at` no later than in `C`, else
   `revocation_dropped` (moving `revoked_at` later would re-validate events in between).
   Otherwise accept `S` as the new `C` (`accepted`). If `S.e` is greater than the tainted epoch,
   the taint is cleared.
-
-The verifier also keeps the **hosts** of `C`: the outer `pubkey`s of copies of `C` it has
-seen. Accepting a new `C` resets the set to that copy's `pubkey`; a `duplicate` adds its
-`pubkey`. Attribution rule 2 (§10.1) uses this set.
 
 **While an epoch is tainted**, the verifier MUST show a warning for the identity and defer
 high-value actions (sending encrypted messages to its KEM key, trusting hot-key additions)
@@ -572,8 +586,8 @@ candidate through S1–S5.
 
 ### 9.3 Freshness hint `ks`
 
-`["ks", "<root_epoch>:<seq>"]` on daily events: exactly two elements, the value one `:` between
-two canonical decimals (§1.3). If any well-formed `ks` tag names a pair higher than `C`, the verifier marks `C` stale and SHOULD
+`["ks", "<root_epoch>", "<seq>"]` on daily events: exactly three elements, both values canonical
+decimals (§1.3). If any well-formed `ks` tag names a pair higher than `C`, the verifier marks `C` stale and SHOULD
 refetch. Malformed `ks` tags are ignored. `ks` is never a reason to reject an event.
 
 ## 10. Daily events (Phases 1–2, option (b))
@@ -589,18 +603,21 @@ Tags on daily events:
 - `["pq_id", <hex 32: pq_id>, <hex 32: home>]`: claims attribution to `pq_id` and points at the
   canonical key-state copy. At most one. Both values MUST be canonical; `pq_id` MUST be
   off-curve, and `home` MUST be a valid x-only point (`bad_pq_id_tag`).
-- `["ks", "<e>:<seq>"]`: optional freshness hint (§9.3).
-- `["pqsig", <hex key_id>, <alg>, <b64 sig>]`: PQ signature (§8.1). At most one, and it MUST
-  be the last tag.
+- `["ks", "<e>", "<seq>"]`: optional freshness hint (§9.3).
+- `["pqsig", <hex key_id>, <b64 sig>]`: PQ signature (§8.1) by the hot key with that `key_id`,
+  using that key's algorithm. At most one, and it MUST be the last tag.
 
 An event `E` is attributed to identity `X` if either:
 
 1. `E` carries `["pq_id", X, …]`; or
-2. `E` carries no `pq_id` tag and no `pqsig`, `E.pubkey` is among the hosts of `X`'s current
-   state (§9.2: it is home, or a mirror), and `E.pubkey` is listed as a `schnorr-secp256k1`
-   `hot` entry of any status (step 5 then applies the time rules). This covers the existing
-   npub's past and present events. If several identities
-   qualify, `X` is the one with the smallest `pq_id` (byte order).
+2. `E` carries no `pq_id` tag and no `pqsig`, `E.pubkey` is the `home` of `X`'s current state
+   `C`, `E.pubkey` is listed in `C` as a `schnorr-secp256k1` `hot` entry of any status (step 5
+   then applies the time rules), and the verifier has seen `C` published under its home
+   (`home_seen`, §9.2). This covers the existing npub's past and present events. The home copy
+   is the home key's consent (§7.6 Bindings): without it, anyone could publish an identity of
+   their own naming someone else's npub as home, then claim that npub's events, or list it as
+   `revoked` and get them rejected. If several identities qualify, `X` is the one with the
+   smallest `pq_id` (byte order). Other device keys must tag their events.
 
 An event with `pqsig` MUST carry a `pq_id` tag (`pqsig_without_pq_id`).
 
@@ -608,7 +625,8 @@ An event with `pqsig` MUST carry a `pq_id` tag (`pqsig_without_pq_id`).
 
 Input: `E`, `now`, the verifier's §9.2 state, the `sunset` map, and the history oracle
 (§10.3). Output: one of `valid`, `valid_historical`, `unverified`, `need_state`, `not_pq`, or
-`invalid:<code>`, plus `stale` (from `ks`) and `tainted` (from §9.2) flags. The flags are
+`invalid` (with a recommended code, as in §9.1: the outcome is normative, the code and check
+order are not), plus `stale` (from `ks`) and `tainted` (from §9.2) flags. The flags are
 reported for every outcome after `X` is known (step 3 succeeded), including `invalid:*` from
 steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are false.
 
@@ -620,15 +638,15 @@ steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are f
    one `pq_id` tag (`multiple_pq_id_tags`); a `pq_id` tag that is not exactly
    `["pq_id", <64-hex off-curve>, <64-hex valid x-only point>]` (`bad_pq_id_tag`); more than one
    `pqsig` tag (`multiple_pqsig`); a `pqsig` tag that is not the last tag (`pqsig_not_last`);
-   a `pqsig` without a `pq_id` tag (`pqsig_without_pq_id`); a `pqsig` tag that is not 4
+   a `pqsig` without a `pq_id` tag (`pqsig_without_pq_id`); a `pqsig` tag that is not 3
    elements with a 16-hex `key_id` and canonical base64 (any length) as the signature
    (`bad_pqsig_tag`).
 3. If `E` has no attribution (§10.1): `not_pq`. If no verified `C` exists for `X`: `need_state`.
 4. Select the key `K`:
    - **pqsig path** (`E` has `pqsig`): `K` is the `hot` entry with that `key_id`
-     (`unknown_key_id`); the tag alg MUST equal `K.alg` and `K.alg` MUST be post-quantum
-     (`alg_mismatch`); the signature MUST have `K.alg`'s length and verify under `K.pk` over
-     `M` with `P = hot` (`bad_pqsig`). `E.pubkey` is
+     (`unknown_key_id`); `K.alg` MUST be post-quantum (`pqsig_key_classical`); the signature
+     MUST have `K.alg`'s length and verify under `K.pk` with `K.alg` over `M` with `P = hot`
+     (`bad_pqsig`). `E.pubkey` is
      a *carrier* key with no authority; it need not appear in the key-state. An event with an
      invalid `pqsig` MUST NOT fall back to the Schnorr path.
    - **Schnorr path** (no `pqsig`): `K` is the `hot` entry with alg `schnorr-secp256k1` whose
@@ -742,7 +760,7 @@ A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOC
 ## 13. Sizes (to be replaced by measured numbers in `bench/RESULTS.md`)
 
 Base key-state (one Schnorr hot key, X-Wing): about 42 KB, almost all `rootsig`. Each rotation
-adds about 120 bytes. Each Schnorr hot entry adds about 110 bytes; each ML-DSA-44 hot entry
+adds about 125 bytes. Each Schnorr hot entry adds about 95 bytes; each ML-DSA-44 hot entry
 about 1.8 KB.
 
 Relay defaults, read from source (2026-12-10):
@@ -777,6 +795,13 @@ key-state still fits at any epoch with up to about 200 Schnorr or about 12 ML-DS
 
 ## Changelog
 
+- **v0.3** (2026-12-10): simplifications after both implementations. Untagged events are
+  attributed through `home` only: the hosts set is replaced by one `home_seen` flag, which keeps
+  the home key's consent (M3-017). Redundant fields removed: `past_root`
+  index, `rootsig` algorithm, `hot` `key_id`, `pqsig` algorithm (`key_id_mismatch` and
+  `alg_mismatch` are gone; `pqsig_key_classical` is new). `ks` is `["ks", e, seq]`. Accept/reject
+  is normative; reason codes and check order are recommended. Strict JSON *spelling* is advisory;
+value bounds stay normative.
 - **v0.2** (2026-12-10): standby roots are a hash chain fixed at genesis (no rotation receipts;
   `genesis_root` and `rotation` tags replaced by `past_root`); `home` tag, and daily `pq_id` tag
   gains the home pointer; `Host_k` derivation; a fork taints its epoch until rotation; history

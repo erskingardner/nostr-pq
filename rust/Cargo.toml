@@ -1,6 +1,6 @@
 [package]
 name = "nostr-pq"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 description = "Reference implementation of the nostr-pq provisional wire spec (spec/wire-draft.md)"

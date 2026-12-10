@@ -67,8 +67,11 @@ they see a state with a higher `root_epoch`."
 **Suggest:** the key-state names one **home** key under the root signature
 (`["home", <pubkey>]`); the owner publishes every state under it; daily events carry
 `["pq_id", <pq_id>, <home>]` as a lookup hint. Mirrors under other keys are optional. Home has
-no signing authority. An npub is bound to `pq_id` as home (named by `home` and hosting a copy) or
-as a device (listed as a hot key and signing events that carry the `pq_id` tag). For existing
+no signing authority of its own. An npub is bound to `pq_id` as home (named by `home` *and*
+publishing a copy of the state under its own signature, which is its consent; if it is also a hot
+key, its untagged events count) or as a device (listed as a hot key and signing events that carry
+the `pq_id` tag). Without the consent half, anyone could publish an identity naming someone
+else's npub as home and claim, or revoke, that npub's events. Copies under other keys bind nothing. For existing
 users, home is their existing npub.
 
 ### F-020 (L) · A third derivation purpose

@@ -18,9 +18,9 @@ const HANDLED: Record<string, string[]> = {
 describe('vector coverage', () => {
   it('every vector file is checked', () => assert.deepEqual(vectorFiles(), Object.keys(HANDLED).sort()));
   for (const f of vectorFiles()) {
-    it(`${f}: every field is handled, spec_version 0.2`, () => {
+    it(`${f}: every field is handled, spec_version 0.3`, () => {
       const v = loadVectors(f);
-      assert.equal(v.spec_version, '0.2');
+      assert.equal(v.spec_version, '0.3');
       const fields = Object.keys(v).filter((k) => k !== 'spec_version' && k !== 'description').sort();
       assert.deepEqual(fields, [...(HANDLED[f] ?? [])].sort());
     });

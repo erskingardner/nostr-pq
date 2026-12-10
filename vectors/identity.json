@@ -144,5 +144,5 @@
     }
   ],
   "description": "standby chains and pq_id (wire §5)",
-  "spec_version": "0.2"
+  "spec_version": "0.3"
 }

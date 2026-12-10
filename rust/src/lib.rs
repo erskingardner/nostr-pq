@@ -1,4 +1,4 @@
-//! Reference implementation of the nostr-pq provisional wire spec, `spec/wire-draft.md` v0.2.
+//! Reference implementation of the nostr-pq provisional wire spec, `spec/wire-draft.md` v0.3.
 //!
 //! Module order follows the spec: encodings (§1), algorithms (§2), framing (§3), derivation
 //! (§4), identity (§5), events and transcripts (§1.4, §8), key-states (§6, §7, §9.1),

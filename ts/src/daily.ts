@@ -15,7 +15,7 @@ export type DailyCode =
   | 'bad_event_json' | 'bad_event_id' | 'bad_event_sig' | 'wrong_kind'
   | 'rootsig_in_daily_event' | 'multiple_pq_id_tags' | 'bad_pq_id_tag' | 'multiple_pqsig' | 'pqsig_not_last'
   | 'pqsig_without_pq_id' | 'bad_pqsig_tag'
-  | 'unknown_key_id' | 'alg_mismatch' | 'bad_pqsig' | 'not_authorized' | 'after_key_end';
+  | 'unknown_key_id' | 'pqsig_key_classical' | 'bad_pqsig' | 'not_authorized' | 'after_key_end';
 
 export type DailyOutcome = 'valid' | 'valid_historical' | 'unverified' | 'need_state' | 'not_pq' | `invalid:${DailyCode}`;
 
@@ -44,12 +44,11 @@ export function endOfValidity(k: HotEntry, sunset: Record<string, number>): numb
   return Math.min(Infinity, ...ends);
 }
 
-/** §9.3: a `ks` value "<e>:<seq>" with both halves canonical decimals, or null if malformed. */
+/** §9.3: `["ks", "<e>", "<seq>"]` with both values canonical decimals, or null if malformed. */
 export function parseKs(tag: string[]): { rootEpoch: number; seq: number } | null {
-  if (tag[0] !== 'ks' || tag.length !== 2) return null;
-  const parts = tag[1].split(':');
-  if (parts.length !== 2) return null;
-  const [e, s] = parts.map(parseDec);
+  if (tag[0] !== 'ks' || tag.length !== 3) return null;
+  const e = parseDec(tag[1]);
+  const s = parseDec(tag[2]);
   return e === null || s === null ? null : { rootEpoch: e, seq: s };
 }
 
@@ -91,7 +90,7 @@ export function verifyDaily(view: StateView, input: unknown, now: number, anchor
   if (pqsig) {
     if (tags[tags.length - 1] !== pqsig) return invalid('pqsig_not_last');
     if (!pqIdTag) return invalid('pqsig_without_pq_id');
-    if (pqsig.length !== 4 || !parseHex(pqsig[1], 8) || !parseB64(pqsig[3], null)) return invalid('bad_pqsig_tag');
+    if (pqsig.length !== 3 || !parseHex(pqsig[1], 8) || !parseB64(pqsig[2], null)) return invalid('bad_pqsig_tag');
   }
 
   // 3. Attribution
@@ -106,8 +105,8 @@ export function verifyDaily(view: StateView, input: unknown, now: number, anchor
   if (pqsig) {
     K = C.hot.find((h) => h.keyId === pqsig[1]);
     if (!K) return invalid('unknown_key_id');
-    if (pqsig[2] !== K.alg || isClassical(K.alg)) return invalid('alg_mismatch');
-    const sig = parseB64(pqsig[3], ALGS[K.alg].sig);
+    if (isClassical(K.alg)) return invalid('pqsig_key_classical');
+    const sig = parseB64(pqsig[2], ALGS[K.alg].sig); // the named key's algorithm
     const M = signedMessage('hot', K.alg, fromHex(K.keyId), transcriptDigest(E, 'hot'));
     if (!sig || !pqVerify(K.alg, K.pk, M, sig)) return invalid('bad_pqsig');
   } else {
@@ -128,7 +127,7 @@ export function verifyDaily(view: StateView, input: unknown, now: number, anchor
 // ---- Signing ------------------------------------------------------------------------------------
 
 export const pqIdTag = (pqId: Uint8Array, home: Uint8Array): string[] => ['pq_id', toHex(pqId), toHex(home)];
-export const ksTag = (rootEpoch: number, seq: number): string[] => ['ks', `${rootEpoch}:${seq}`];
+export const ksTag = (rootEpoch: number, seq: number): string[] => ['ks', String(rootEpoch), String(seq)];
 
 export interface SignDailyOptions {
   /** The outer key: a device's Schnorr hot key, or a carrier key for PQ-signed events (§10.4). */
@@ -154,7 +153,7 @@ export function signDaily(o: SignDailyOptions): Event {
     const kid = keyId(o.pq.alg, o.pq.pk);
     const D = transcriptDigest({ pubkey, created_at: o.createdAt, kind: o.kind, tags, content: o.content }, 'hot');
     const sig = mlDsaSign(o.pq.sk, signedMessage('hot', o.pq.alg, kid, D), rand);
-    tags = [...tags, ['pqsig', toHex(kid), o.pq.alg, toB64(sig)]];
+    tags = [...tags, ['pqsig', toHex(kid), toB64(sig)]];
   }
   return finalizeEvent({ created_at: o.createdAt, kind: o.kind, tags, content: o.content }, o.carrierSecret, rand);
 }

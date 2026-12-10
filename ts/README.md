@@ -1,6 +1,6 @@
 # nostr-pq (TypeScript)
 
-An independent second implementation of `spec/wire-draft.md` **v0.2**. It was written from the
+An independent second implementation of `spec/wire-draft.md` **v0.3**. It was written from the
 spec text only. I did not read the Rust reference, and I used the vectors only to check my work.
 Where the spec was unclear, the choices are logged in `spec/DECISIONS.md` §2 (M3 entries).
 
@@ -28,8 +28,8 @@ A full run takes about 10 s; most of that is the SLH-DSA signing that rebuilds t
 | `src/derive.ts` | §4, §6 | `pqSeedFromMnemonic`, `derive`, `rootKey`, `kemKey`, `hostKey`, `keyId`, hot keys |
 | `src/identity.ts` | §5 | standby chain, `computePqId`, `deriveIdentity`, `checkIdentity` |
 | `src/transcript.ts` | §8.1 | digest `D` and message `M` for `rootsig` / `pqsig` |
-| `src/keystate.ts` | §7, §9.1 | `keyStateTags`, `signKeyState`, `validateKeyState` (exact check order) |
-| `src/verifier.ts` | §9.2 | `Verifier`: current state, fork/taint, revocations, hosts; `offerKeyState`, `verifyDaily` |
+| `src/keystate.ts` | §7, §9.1 | `keyStateTags`, `signKeyState`, `validateKeyState` (the recommended check order, D-037) |
+| `src/verifier.ts` | §9.2 | `Verifier`: current state, fork/taint, revocations, home-based attribution; `offerKeyState`, `verifyDaily` |
 | `src/daily.ts` | §9.3, §10 | `ks`, attribution, `verifyDaily` (pqsig, carrier keys, time rules, oracle), `signDaily` |
 | `test/*.test.ts` | | one checker per vector file, plus `coverage.test.ts` (fails if a vector file or field is not checked) and `library.test.ts` |
 

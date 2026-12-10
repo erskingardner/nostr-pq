@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const SPEC_VERSION: &str = "0.2";
+const SPEC_VERSION: &str = "0.3";
 const T0: u64 = 1_800_000_000; // 2027-01-15T08:00:00Z
 const DAY: u64 = 86_400;
 const DET: Randomness = Randomness::Deterministic;
@@ -599,7 +599,7 @@ impl<'a> Base<'a> {
         let subject = o.subject.clone().or(claimed).unwrap_or_else(|| hx(&self.chain.pq_id));
         let d = digest(&subject, o.created_at, o.kind, &tags, &o.content);
         let sig = o.signer.sign(&message(o.purpose, Alg::SlhDsaSha2_256s, None, &d), DET);
-        tags.push(vec![s("rootsig"), s("slh-dsa-sha2-256s"), b64(&sig)]);
+        tags.push(vec![s("rootsig"), b64(&sig)]);
         Event::sign(&self.host, o.created_at, o.kind, tags, o.content.clone(), DET)
     }
 
@@ -636,13 +636,17 @@ fn idx(t: &Tags, name: &str) -> usize {
 /// Index of the hot tag whose public key is `pk`.
 fn hot_idx(t: &Tags, pk: &[u8]) -> usize {
     let pk = b64(pk);
-    t.iter().position(|x| x[0] == "hot" && x[3] == pk).expect("hot entry")
+    t.iter().position(|x| x[0] == "hot" && x[2] == pk).expect("hot entry")
 }
-/// Re-sort the hot block by key_id after a mutation that changed one.
+/// Computed key_id of a hot tag (§6).
+fn hot_kid(x: &[String]) -> [u8; 8] {
+    key_id(Alg::from_id(&x[1]).unwrap(), &nostr_pq::encoding::b64_canonical(&x[2]).unwrap())
+}
+/// Re-sort the hot block by computed key_id after a mutation that changed a public key.
 fn resort_hot(t: &mut Tags) {
     let start = t.iter().position(|x| x[0] == "hot").unwrap();
     let end = t.iter().rposition(|x| x[0] == "hot").unwrap() + 1;
-    t[start..end].sort_by(|a, b| a[1].cmp(&b[1]));
+    t[start..end].sort_by_key(|x| hot_kid(x));
 }
 fn flip_hex_char(s: &str, pos: usize) -> String {
     let mut b = s.as_bytes().to_vec();
@@ -675,6 +679,11 @@ impl Negatives {
         let got = verify_key_state(ev, cfg).err();
         assert_eq!(got, Some(code), "negative vector {name}");
         self.cases.push(json!({ "name": name, "config": cfg_json(cfg), "event": ev, "code": code.as_str() }));
+    }
+
+    /// Mark the last case advisory: strict JSON parsing is a SHOULD (§9.1 step 1).
+    fn advisory(&mut self) {
+        self.cases.last_mut().unwrap()["advisory"] = json!(true);
     }
 
     /// For faults that a parsed event object can't express (raw JSON text).
@@ -754,7 +763,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         "pqsig-in-key-state",
         BadTagStructure,
         &cfg,
-        &b.with_tags(|t| t.push(tag(&["pqsig", "0000000000000000", "ml-dsa-44", "AAAA"]))),
+        &b.with_tags(|t| t.push(tag(&["pqsig", "0000000000000000", "AAAA"]))),
     );
     n.add(
         "rootsig-not-last",
@@ -776,6 +785,15 @@ fn keystate_invalid(ids: &Ids) -> Value {
         }),
     );
     n.add(
+        "rootsig-with-alg",
+        BadTagStructure,
+        &cfg,
+        &b.with_event(true, |e| {
+            let last = e.tags.len() - 1;
+            e.tags[last].insert(1, s("slh-dsa-sha2-256s"));
+        }),
+    );
+    n.add(
         "root-extra-element",
         BadTagStructure,
         &cfg,
@@ -785,12 +803,12 @@ fn keystate_invalid(ids: &Ids) -> Value {
         }),
     );
     n.add(
-        "hot-seven-elements",
+        "hot-six-elements",
         BadTagStructure,
         &cfg,
         &b.with_tags(|t| {
-            let i = idx(t, "hot");
-            t[i].extend([s("x"), s("y")]);
+            let i = hot_idx(t, &s0_pk);
+            t[i].push(s("x"));
         }),
     );
     n.add(
@@ -805,15 +823,6 @@ fn keystate_invalid(ids: &Ids) -> Value {
     );
     n.add("root-epoch-without-past-root", BadTagStructure, &cfg, &b.with_tags(|t| t[2][1] = s("1")));
     n.add("root-epoch-above-max", BadTagStructure, &cfg, &b.with_tags(|t| t[2][1] = s("17")));
-    n.add(
-        "past-root-wrong-index",
-        BadTagStructure,
-        &cfg,
-        &b1.with_tags(|t| {
-            let i = idx(t, "past_root");
-            t[i][1] = s("1");
-        }),
-    );
     n.add(
         "past-root-missing",
         BadTagStructure,
@@ -872,7 +881,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i][3] = set_unused_bit(&t[i][3]);
+            t[i][2] = set_unused_bit(&t[i][2]);
         }),
     );
     n.add(
@@ -881,7 +890,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i][5] = format!("0{}", t[i][5]);
+            t[i][4] = format!("0{}", t[i][4]);
         }),
     );
     n.add(
@@ -903,21 +912,12 @@ fn keystate_invalid(ids: &Ids) -> Value {
         }),
     );
     n.add(
-        "key-id-15-chars",
-        BadEncoding,
-        &cfg,
-        &b.with_tags(|t| {
-            let i = hot_idx(t, &s0_pk);
-            t[i][1].truncate(15);
-        }),
-    );
-    n.add(
         "rootsig-short",
         BadEncoding,
         &cfg,
         &b.with_event(true, |e| {
             let last = e.tags.len() - 1;
-            e.tags[last][2] = b64(&[1u8; 29_791]);
+            e.tags[last][1] = b64(&[1u8; 29_791]);
         }),
     );
 
@@ -937,7 +937,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = idx(t, "hot");
-            t[i][2] = s("ml-dsa-65");
+            t[i][1] = s("ml-dsa-65");
         }),
     );
     n.add(
@@ -959,15 +959,6 @@ fn keystate_invalid(ids: &Ids) -> Value {
         }),
     );
     n.add(
-        "rootsig-alg-unknown",
-        UnsupportedAlg,
-        &cfg,
-        &b.with_event(true, |e| {
-            let last = e.tags.len() - 1;
-            e.tags[last][1] = s("slh-dsa-sha2-256f");
-        }),
-    );
-    n.add(
         "home-off-curve",
         BadHome,
         &cfg,
@@ -979,23 +970,13 @@ fn keystate_invalid(ids: &Ids) -> Value {
 
     // Step 4: hot entries.
     n.add(
-        "key-id-mismatch",
-        KeyIdMismatch,
-        &cfg,
-        &b.with_tags(|t| {
-            let i = hot_idx(t, &s0_pk);
-            t[i][1] = flip_hex_char(&t[i][1], 15);
-        }),
-    );
-    n.add(
         "hot-pk-off-curve",
         BadHotPk,
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
             let pk = off_curve("off-curve");
-            t[i][3] = b64(&pk);
-            t[i][1] = hx(&key_id(Alg::SchnorrSecp256k1, &pk));
+            t[i][2] = b64(&pk);
             resort_hot(t);
         }),
     );
@@ -1024,7 +1005,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i][4] = s("paused");
+            t[i][3] = s("paused");
         }),
     );
     n.add(
@@ -1033,7 +1014,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &npub(&sk_s(1)));
-            t[i].truncate(5);
+            t[i].truncate(4);
         }),
     );
     n.add(
@@ -1042,7 +1023,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &npub(&sk_s(2)));
-            t[i].truncate(5);
+            t[i].truncate(4);
         }),
     );
     n.add(
@@ -1051,7 +1032,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i].truncate(5);
+            t[i].truncate(4);
         }),
     );
     n.add(
@@ -1060,7 +1041,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i][5] = (T0 + MAX_CLASSICAL_EXP + 1).to_string();
+            t[i][4] = (T0 + MAX_CLASSICAL_EXP + 1).to_string();
         }),
     );
     n.add(
@@ -1069,7 +1050,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &npub(&sk_s(2)));
-            t[i][5] = (T0 + 1).to_string();
+            t[i][4] = (T0 + 1).to_string();
         }),
     );
     n.add(
@@ -1078,7 +1059,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &npub(&sk_s(1)));
-            t[i][5] = (T0 + 1).to_string();
+            t[i][4] = (T0 + 1).to_string();
         }),
     );
     n.add(
@@ -1101,7 +1082,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b1.with_tags(|t| {
             let i = idx(t, "past_root");
-            t[i][3] = b64(&[9u8; 64]);
+            t[i][2] = b64(&[9u8; 64]);
         }),
     );
     n.add(
@@ -1131,7 +1112,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         let mut t = b.tags.clone();
         t[2][1] = s("1");
         let i = idx(&t, "root");
-        t.insert(i, vec![s("past_root"), s("0"), s("slh-dsa-sha2-256s"), b64(&b.chain.pks[0].pk)]);
+        t.insert(i, vec![s("past_root"), s("slh-dsa-sha2-256s"), b64(&b.chain.pks[0].pk)]);
         t[i + 1][2] = b64(&attacker.public());
         let j = idx(&t, "next_root");
         t[j][1] = hx(&[0u8; 32]);
@@ -1166,7 +1147,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_event(true, |e| {
             let last = e.tags.len() - 1;
-            e.tags[last][2] = flip_b64_char(&e.tags[last][2]);
+            e.tags[last][1] = flip_b64_char(&e.tags[last][1]);
         }),
     );
     n.add("rootsig-by-standby", BadRootsig, &cfg, &b.with_opts(|o| o.signer = &b.chain.keys[1]));
@@ -1178,11 +1159,17 @@ fn keystate_invalid(ids: &Ids) -> Value {
     // Event JSON rules (step 1) that a parsed object can't show.
     let created = format!("\"created_at\":{T0}");
     n.add_raw("created-at-minus-zero", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":-0", 1));
+    n.advisory();
     n.add_raw("created-at-fraction", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":1800000000.0", 1));
+    n.advisory();
     n.add_raw("created-at-exponent", BadEventJson, &cfg, &text.replacen(&created, "\"created_at\":1.8e9", 1));
+    n.advisory();
     n.add_raw("kind-exponent", BadEventJson, &cfg, &text.replacen("\"kind\":10203", "\"kind\":1.0203e4", 1));
+    n.advisory();
     n.add_raw("unknown-field", BadEventJson, &cfg, &text.replacen("{", "{\"relay\":\"wss://x\",", 1));
+    n.advisory();
     n.add_raw("duplicate-key", BadEventJson, &cfg, &text.replacen("{", "{\"content\":\"\",", 1));
+    n.advisory();
 
     // Structure-step bounds: too many past_root or hot tags fail before any value is read.
     n.add(
@@ -1193,8 +1180,8 @@ fn keystate_invalid(ids: &Ids) -> Value {
             t[1][1] = t[1][1].to_uppercase(); // would be bad_encoding if counted later
             t[2][1] = s("17");
             let i = idx(t, "root");
-            for j in (0..17).rev() {
-                t.insert(i, vec![s("past_root"), j.to_string(), s("slh-dsa-sha2-256s"), b64(&b.chain.pks[0].pk)]);
+            for _ in 0..17 {
+                t.insert(i, vec![s("past_root"), s("slh-dsa-sha2-256s"), b64(&b.chain.pks[0].pk)]);
             }
         }),
     );
@@ -1207,11 +1194,10 @@ fn keystate_invalid(ids: &Ids) -> Value {
             let mut hot: Tags = (0..513)
                 .map(|i| {
                     let pk = npub(&test_bytes("many", i));
-                    let kid = hx(&key_id(Alg::SchnorrSecp256k1, &pk));
-                    vec![s("hot"), kid, s("schnorr-secp256k1"), b64(&pk), s("active"), (T0 + DAY).to_string()]
+                    vec![s("hot"), s("schnorr-secp256k1"), b64(&pk), s("active"), (T0 + DAY).to_string()]
                 })
                 .collect();
-            hot.sort_by(|a, b| a[1].cmp(&b[1]));
+            hot.sort_by_key(|x| hot_kid(x));
             t.extend(hot);
         }),
     );
@@ -1303,8 +1289,8 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &b.with_tags(|t| {
             let h = idx(t, "home");
             t[h][1] = off.clone();
-            let i = idx(t, "hot");
-            t[i][1].truncate(15);
+            let i = hot_idx(t, &s0_pk);
+            t[i][4] = format!("0{}", t[i][4]);
         }),
     );
     n.add(
@@ -1313,28 +1299,9 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = idx(t, "hot");
-            t[i][1] = flip_hex_char(&t[i][1], 15);
+            t[i][3] = s("paused");
             let l = last_hot(t);
-            t[l][3] = t[l][3].trim_end_matches('=').to_string();
-        }),
-    );
-    n.add("order-rootsig-alg-before-hot-checks", UnsupportedAlg, &cfg, &{
-        let mut e = b.with_tags(|t| {
-            let i = idx(t, "hot");
-            t[i][1] = flip_hex_char(&t[i][1], 15);
-        });
-        let last = e.tags.len() - 1;
-        e.tags[last][1] = s("slh-dsa-sha2-256f");
-        e.resign(&b.host, DET);
-        e
-    });
-    n.add(
-        "order-key-id-before-sorted",
-        KeyIdMismatch,
-        &cfg,
-        &b.with_tags(|t| {
-            let i = idx(t, "hot") + 1;
-            t[i][1] = s("0000000000000000");
+            t[l][2] = t[l][2].trim_end_matches('=').to_string();
         }),
     );
     n.add(
@@ -1343,9 +1310,26 @@ fn keystate_invalid(ids: &Ids) -> Value {
         &cfg,
         &b.with_tags(|t| {
             let i = idx(t, "hot");
-            t[i][4] = s("paused");
-            let l = last_hot(t);
-            t[l][1] = flip_hex_char(&t[l][1], 15);
+            t[i][3] = s("paused");
+            let l = t.iter().rposition(|x| x[0] == "hot" && x[1] == "schnorr-secp256k1").unwrap();
+            assert!(l > i);
+            t[l][2] = b64(&off_curve("off-curve"));
+        }),
+    );
+    n.add(
+        "order-hot-pk-before-sorted",
+        BadHotPk,
+        &cfg,
+        &b.with_tags(|t| {
+            // A Schnorr entry (not the first) gets an off-curve pk that also sorts too early.
+            let first = idx(t, "hot");
+            let j = (first + 1..).find(|&j| t[j][1] == "schnorr-secp256k1").unwrap();
+            let prev = hot_kid(&t[j - 1]);
+            let pk = (0..)
+                .map(|k| test_bytes("off-curve-early", k))
+                .find(|v| is_off_secp256k1(v) && key_id(Alg::SchnorrSecp256k1, v) < prev)
+                .unwrap();
+            t[j][2] = b64(&pk);
         }),
     );
     let mut sunset_now = cfg_default();
@@ -1361,11 +1345,11 @@ fn keystate_invalid(ids: &Ids) -> Value {
     );
     n.add(
         "order-hot-before-identity",
-        KeyIdMismatch,
+        BadHotStatus,
         &cfg,
         &b.with_tags(|t| {
             let i = hot_idx(t, &s0_pk);
-            t[i][1] = flip_hex_char(&t[i][1], 15);
+            t[i][3] = s("paused");
             let j = idx(t, "next_root");
             t[j][1] = flip_hex_char(&t[j][1], 0);
         }),
@@ -1376,7 +1360,7 @@ fn keystate_invalid(ids: &Ids) -> Value {
             t[j][1] = flip_hex_char(&t[j][1], 0);
         });
         let last = e.tags.len() - 1;
-        e.tags[last][2] = flip_b64_char(&e.tags[last][2]);
+        e.tags[last][1] = flip_b64_char(&e.tags[last][1]);
         e.resign(&b.host, DET);
         e
     });
@@ -1398,7 +1382,7 @@ fn sequences(ids: &Ids) -> Value {
     let build = |i: &StateInput| i.build_with(&ids.a.chain, &cfg);
     let corrupt_rootsig = |mut e: Event| {
         let last = e.tags.len() - 1;
-        e.tags[last][2] = flip_b64_char(&e.tags[last][2]);
+        e.tags[last][1] = flip_b64_char(&e.tags[last][1]);
         e.resign(&kp(&sk_s(0)), DET);
         e
     };
@@ -1558,11 +1542,57 @@ fn daily(ids: &Ids) -> Value {
     d0_s3.host_secret = hx(&sk_s(3));
     let mut d0_s1 = d0.clone();
     d0_s1.host_secret = hx(&sk_s(1));
+    // A later state in which the home key S0 is retired (it stays the home).
+    let mut d0_home_retired = d0.clone();
+    d0_home_retired.seq = 2;
+    d0_home_retired.created_at = T0 + DAY;
+    d0_home_retired.hot[0] = schnorr(0, "retired", Some(T0 + DAY));
+    // The next state, published only under a mirror.
+    let mut d0_next_mirror = d0_mirror.clone();
+    d0_next_mirror.seq = 2;
+    d0_next_mirror.created_at = T0 + DAY;
+    // A state whose home key is not a hot entry, published under that home.
+    let unlisted = test_bytes("unlisted", 0);
+    let mut d0_unlisted = d0.clone();
+    d0_unlisted.host_secret = hx(&unlisted);
+    d0_unlisted.home = hx(&npub(&unlisted));
+    // Mallory's own identity (B's chain) naming A's home S0 as home, with S0 revoked, published
+    // under Mallory's key: S0 never consented.
+    let mallory = test_bytes("mallory", 0);
+    let mut m = input(&ids.b, 0, 1, T0, mallory, vec![schnorr(0, "revoked", Some(T0 - DAY))]);
+    m.home = hx(&home);
+    let mut m2 = m.clone();
+    m2.host_secret = hx(&test_bytes("mallory", 1));
+    // The next state drops S2's revocation; published under home.
+    let mut d0_unrevoke = d0.clone();
+    d0_unrevoke.seq = 2;
+    d0_unrevoke.created_at = T0 + DAY;
+    d0_unrevoke.hot[2] = schnorr(2, "retired", Some(T0 - 5 * DAY));
+    // The next state moves home to a new key (listed as hot), published only under a mirror.
+    let new_home = test_bytes("new-home", 0);
+    let mut d0_moved = d0_next_mirror.clone();
+    d0_moved.home = hx(&npub(&new_home));
+    d0_moved.hot.push(hot(Alg::SchnorrSecp256k1, new_home, "active", Some(T0 + 90 * DAY)));
+    let mut d0_moved_home = d0_moved.clone();
+    d0_moved_home.host_secret = hx(&new_home);
     let mut states: BTreeMap<&str, Event> = BTreeMap::new();
-    let named =
-        [("A", &d0), ("A-mirror", &d0_mirror), ("A-fork", &d0_fork), ("A-host-S3", &d0_s3), ("A-host-S1", &d0_s1)];
-    for (name, input) in named {
-        states.insert(name, input.build_with(&a.chain, &cfg_default()));
+    let named = [
+        ("A", &d0, &a.chain),
+        ("A-mirror", &d0_mirror, &a.chain),
+        ("A-fork", &d0_fork, &a.chain),
+        ("A-host-S3", &d0_s3, &a.chain),
+        ("A-host-S1", &d0_s1, &a.chain),
+        ("A-home-retired", &d0_home_retired, &a.chain),
+        ("A-next-mirror", &d0_next_mirror, &a.chain),
+        ("A-home-unlisted", &d0_unlisted, &a.chain),
+        ("M-claims-S0", &m, &ids.b.chain),
+        ("M-claims-S0-copy", &m2, &ids.b.chain),
+        ("A-unrevokes-S2", &d0_unrevoke, &a.chain),
+        ("A-home-moved-mirror", &d0_moved, &a.chain),
+        ("A-home-moved", &d0_moved_home, &a.chain),
+    ];
+    for (name, input, chain) in named {
+        states.insert(name, input.build_with(chain, &cfg_default()));
     }
 
     let content = s("gm ☕ \"pq\"\n");
@@ -1637,7 +1667,7 @@ fn daily(ids: &Ids) -> Value {
         {
             let mut e = e;
             let l = e.tags.len() - 1;
-            e.tags[l][3] = flip_b64_char(&e.tags[l][3]);
+            e.tags[l][2] = flip_b64_char(&e.tags[l][2]);
             e
         },
         sk_s(0),
@@ -1654,32 +1684,22 @@ fn daily(ids: &Ids) -> Value {
     push("pqsig-rewrapped", &c, now, &["A"], &[], rewrapped, None, "invalid:bad_pqsig", false, false);
     let (e, sg) = honest(carrier, T0 + 3600, vec![pq_tag()], Some(9));
     push("pqsig-unknown-key-id", &c, now, &["A"], &[], e, Some(sg), "invalid:unknown_key_id", false, false);
-    let e = resign(
-        {
-            let mut e = pq_fresh.clone();
-            let l = e.tags.len() - 1;
-            e.tags[l][2] = s("ml-dsa-65");
-            e
-        },
-        carrier,
-    );
-    push("pqsig-alg-mismatch", &c, now, &["A"], &[], e, None, "invalid:alg_mismatch", false, false);
     let s3_kid = hx(&key_id(Alg::SchnorrSecp256k1, &npub(&sk_s(3))));
     let e = resign(
         {
             let mut e = pq_fresh.clone();
             let l = e.tags.len() - 1;
-            e.tags[l] = vec![s("pqsig"), s3_kid, s("schnorr-secp256k1"), b64(&[1u8; 64])];
+            e.tags[l] = vec![s("pqsig"), s3_kid, b64(&[1u8; 64])];
             e
         },
         carrier,
     );
-    push("pqsig-names-classical-key", &c, now, &["A"], &[], e, None, "invalid:alg_mismatch", false, false);
+    push("pqsig-names-classical-key", &c, now, &["A"], &[], e, None, "invalid:pqsig_key_classical", false, false);
     let e = resign(
         {
             let mut e = pq_fresh.clone();
             let l = e.tags.len() - 1;
-            e.tags[l][3] = b64(&[1u8; 2419]);
+            e.tags[l][2] = b64(&[1u8; 2419]);
             e
         },
         carrier,
@@ -1716,6 +1736,16 @@ fn daily(ids: &Ids) -> Value {
         carrier,
     );
     push("pqsig-tag-malformed", &c, now, &["A"], &[], e, None, "invalid:bad_pqsig_tag", false, false);
+    let e = resign(
+        {
+            let mut e = pq_fresh.clone();
+            let l = e.tags.len() - 1;
+            e.tags[l].insert(2, s("ml-dsa-44"));
+            e
+        },
+        carrier,
+    );
+    push("pqsig-with-alg", &c, now, &["A"], &[], e, None, "invalid:bad_pqsig_tag", false, false);
 
     // Tag rules.
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), pq_tag()], None);
@@ -1726,7 +1756,7 @@ fn daily(ids: &Ids) -> Value {
     push("pq-id-tag-without-home", &c, now, &["A"], &[], e, Some(sg), "invalid:bad_pq_id_tag", false, false);
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("pq_id"), a.pq_id_hex(), hx(&off_curve("off-curve"))]], None);
     push("pq-id-tag-home-off-curve", &c, now, &["A"], &[], e, Some(sg), "invalid:bad_pq_id_tag", false, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["rootsig", "slh-dsa-sha2-256s", "AAAA"])], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["rootsig", "AAAA"])], None);
     push("rootsig-in-daily", &c, now, &["A"], &[], e, Some(sg), "invalid:rootsig_in_daily_event", false, false);
     let e = sign_daily(&kp(&sk_s(0)), T0 + 3600, c.kind_key_state, vec![pq_tag()], content.clone(), None, DET);
     push("key-state-kind", &c, now, &["A"], &[], e, None, "invalid:wrong_kind", false, false);
@@ -1819,26 +1849,97 @@ fn daily(ids: &Ids) -> Value {
     push("pq-revoked-unanchored", &c, now, &["A"], &[], e, Some(sg), "unverified", false, false);
 
     // Flags.
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0:2"])], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0", "2"])], None);
     push("ks-newer", &c, now, &["A"], &[], e, Some(sg), "valid", true, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0:1"])], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0", "1"])], None);
     push("ks-current", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0:02"])], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0", "02"])], None);
     push("ks-malformed-ignored", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag()], None);
     push("tainted-identity", &c, now, &["A", "A-fork"], &[], e, Some(sg), "valid", false, true);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0:2", "x"])], None);
-    push("ks-three-elements-ignored", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
-    let (e, sg) = honest(stranger, T0 + 3600, vec![pq_tag(), tag(&["ks", "0:2"])], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["ks", "0", "2", "x"])], None);
+    push("ks-four-elements-ignored", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
+    let (e, sg) = honest(stranger, T0 + 3600, vec![pq_tag(), tag(&["ks", "0", "2"])], None);
     push("flags-on-invalid", &c, now, &["A"], &[], e, Some(sg), "invalid:not_authorized", true, false);
     let (e, sg) = honest(sk_s(3), T0 + 90 * DAY, vec![pq_tag()], None);
     push("tainted-on-invalid", &c, later, &["A", "A-fork"], &[], e, Some(sg), "invalid:after_key_end", false, true);
 
-    // Hosts (§9.2) and attribution rule 2.
+    // Attribution rule 2 goes through `home` only (§10.1): hosting a copy of the state binds nothing.
     let (e, sg) = honest(sk_s(3), T0 + 3600, vec![], None);
-    push("device-hosting-copy-untagged", &c, now, &["A", "A-host-S3"], &[], e, Some(sg), "valid", false, false);
+    push("device-hosting-copy-untagged", &c, now, &["A", "A-host-S3"], &[], e, Some(sg), "not_pq", false, false);
     let (e, sg) = honest(sk_s(1), T0 - 11 * DAY, vec![], None);
-    push("retired-host-untagged", &c, now, &["A", "A-host-S1"], &[], e, Some(sg), "valid_historical", false, false);
+    push("retired-host-untagged", &c, now, &["A", "A-host-S1"], &[], e, Some(sg), "not_pq", false, false);
+    let (e, sg) = honest(sk_s(0), T0, vec![], None);
+    push("home-retired-untagged", &c, now, &["A-home-retired"], &[], e, Some(sg), "valid_historical", false, false);
+    let (e, sg) = honest(sk_s(0), T0 + DAY, vec![], None);
+    push(
+        "home-retired-untagged-at",
+        &c,
+        now,
+        &["A-home-retired"],
+        &[],
+        e,
+        Some(sg),
+        "invalid:after_key_end",
+        false,
+        false,
+    );
+
+    // Rule 2 needs the home key's consent: a copy of the current state under home (`home_seen`).
+    let (untagged, sg) = honest(sk_s(0), T0 + 3600, vec![], None);
+    let u = || (untagged.clone(), Some(sg.clone()));
+    let (e, g) = u();
+    push("home-copy-not-seen", &c, now, &["A-mirror"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("home-copy-seen-as-duplicate", &c, now, &["A-mirror", "A"], &[], e, g, "valid", false, false);
+    let (e, g) = u();
+    push("newer-state-mirrored-same-home", &c, now, &["A", "A-next-mirror"], &[], e, g, "valid", false, false);
+    let (e, g) = u();
+    push("two-mirrors-no-home-copy", &c, now, &["A-mirror", "A-host-S3"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("hot-key-copy-is-not-home", &c, now, &["A-host-S3"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("home-copy-of-fork", &c, now, &["A-mirror", "A-fork"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("home-copy-of-older-state", &c, now, &["A-next-mirror", "A"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("home-copy-dropping-revocation", &c, now, &["A-mirror", "A-unrevokes-S2"], &[], e, g, "not_pq", false, false);
+    let (e, g) = honest(new_home, T0 + 3600, vec![], None);
+    push("moved-home-only-mirrored", &c, now, &["A", "A-home-moved-mirror"], &[], e, Some(g), "not_pq", false, false);
+    let (e, g) = honest(new_home, T0 + 3600, vec![], None);
+    push("moved-home-copy", &c, now, &["A", "A-home-moved"], &[], e, Some(g), "valid", false, false);
+    let (e, g) = u();
+    push(
+        "newer-home-copy-after-mirror",
+        &c,
+        now,
+        &["A-mirror", "A-home-retired"],
+        &[],
+        e,
+        g,
+        "valid_historical",
+        false,
+        false,
+    );
+    let (e, g) = u();
+    push(
+        "foreign-identity-two-copies",
+        &c,
+        now,
+        &["M-claims-S0", "M-claims-S0-copy"],
+        &[],
+        e,
+        g,
+        "not_pq",
+        false,
+        false,
+    );
+    let (e, g) = u();
+    push("foreign-identity-revokes-home", &c, now, &["M-claims-S0"], &[], e, g, "not_pq", false, false);
+    let (e, g) = u();
+    push("foreign-identity-loses-to-consented", &c, now, &["M-claims-S0", "A"], &[], e, g, "valid", false, false);
+    let (e, g) = honest(unlisted, T0 + 3600, vec![], None);
+    push("home-not-hot-untagged", &c, now, &["A-home-unlisted"], &[], e, Some(g), "not_pq", false, false);
 
     // A sunset configured for a post-quantum algorithm is ignored.
     let mut pq_sunset = cfg_default();
@@ -1847,7 +1948,7 @@ fn daily(ids: &Ids) -> Value {
     push("pq-sunset-ignored", &pq_sunset, now, &["A"], &[], e, Some(sg), "valid", false, false);
 
     // Two faults each: the expected code pins the order of step 2 (§10.2).
-    let rs = || tag(&["rootsig", "slh-dsa-sha2-256s", "AAAA"]);
+    let rs = || tag(&["rootsig", "AAAA"]);
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), pq_tag(), rs()], None);
     push(
         "order-rootsig-before-pq-id",
@@ -1937,7 +2038,7 @@ fn daily(ids: &Ids) -> Value {
             let mut tr = Tracker::new(dc.cfg.clone());
             for st in &dc.states {
                 let r = tr.offer(&states[st]).as_string();
-                assert!(["accepted", "duplicate", "fork"].contains(&r.as_str()), "{}: state {st}: {r}", dc.name);
+                assert!(!r.starts_with("rejected"), "{}: state {st}: {r}", dc.name);
             }
             let (outcome, stale, tainted) = match &dc.event {
                 Ok(ev) => {
@@ -1965,6 +2066,6 @@ fn daily(ids: &Ids) -> Value {
         .collect();
     let states_json: BTreeMap<&str, Value> =
         states.iter().map(|(k, v)| (*k, serde_json::to_value(v).unwrap())).collect();
-    let inputs: BTreeMap<&str, &StateInput> = named.into_iter().collect();
+    let inputs: BTreeMap<&str, &StateInput> = named.into_iter().map(|(n, i, _)| (n, i)).collect();
     json!({ "key_states": states_json, "key_state_inputs": inputs, "cases": out })
 }

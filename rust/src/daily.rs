@@ -73,8 +73,11 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
             None => return result(Outcome::NeedState),
         },
         None => {
-            let hosted_hot_key = |t: &&Tracked| t.hosts.contains(&pk) && schnorr_entry(t, &pk).is_some();
-            match tracker.ids.values().find(hosted_hot_key) {
+            // Rule 2: the home key, listed as a Schnorr hot key, and seen hosting the current
+            // state (its consent). Smallest pq_id wins (BTreeMap order).
+            let home_hot_key =
+                |t: &&Tracked| t.home_seen && t.current.state.home == pk && schnorr_entry(t, &pk).is_some();
+            match tracker.ids.values().find(home_hot_key) {
                 Some(t) => t,
                 None => return result(Outcome::NotPq),
             }
@@ -99,7 +102,6 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
 
 struct PqsigTag {
     key_id: [u8; 8],
-    alg: String,
     sig: Vec<u8>,
 }
 
@@ -141,9 +143,9 @@ fn parse_tags(ev: &Event) -> Result<DailyTags, Code> {
             if pq_id.is_none() {
                 return Err(Code::PqsigWithoutPqId);
             }
-            let parsed = (t.len() == 4).then(|| (hex8(&t[1]), b64_canonical(&t[3])));
+            let parsed = (t.len() == 3).then(|| (hex8(&t[1]), b64_canonical(&t[2])));
             let Some((Some(key_id), Some(sig))) = parsed else { return Err(Code::BadPqsigTag) };
-            Some(PqsigTag { key_id, alg: t[2].clone(), sig })
+            Some(PqsigTag { key_id, sig })
         }
     };
     Ok(DailyTags { pq_id, pqsig })
@@ -156,8 +158,8 @@ fn schnorr_entry<'a>(t: &'a Tracked, pk: &[u8; 32]) -> Option<&'a HotKey> {
 /// Step 4, pqsig path. The outer key is a carrier and is never consulted (§10.4).
 fn check_pqsig<'a>(ev: &Event, t: &'a Tracked, p: &PqsigTag) -> Result<&'a HotKey, Code> {
     let k = t.current.state.hot.iter().find(|k| k.key_id() == p.key_id).ok_or(Code::UnknownKeyId)?;
-    if p.alg != k.alg.id() || k.alg.is_classical() {
-        return Err(Code::AlgMismatch);
+    if k.alg.is_classical() {
+        return Err(Code::PqsigKeyClassical);
     }
     if p.sig.len() != k.alg.sig_len() {
         return Err(Code::BadPqsig);
@@ -193,11 +195,11 @@ fn time_check(ev: &Event, k: &HotKey, now: u64, tracker: &Tracker, history: &dyn
     }
 }
 
-/// Any well-formed `["ks", "<e>:<seq>"]` naming a newer state (§9.3).
+/// Any well-formed `["ks", "<e>", "<seq>"]` naming a newer state (§9.3).
 fn is_stale(ev: &Event, t: &Tracked) -> bool {
     let cur = (t.current.state.root_epoch, t.current.state.seq);
-    ev.tags.iter().filter(|tag| tag[0] == "ks" && tag.len() == 2).any(|tag| {
-        let parsed = tag[1].split_once(':').and_then(|(e, s)| Some((decimal(e)?, decimal(s)?)));
+    ev.tags.iter().filter(|tag| tag[0] == "ks" && tag.len() == 3).any(|tag| {
+        let parsed = decimal(&tag[1]).zip(decimal(&tag[2]));
         parsed.is_some_and(|p| p > cur)
     })
 }
@@ -219,7 +221,7 @@ pub fn sign_daily(
         let pubkey = hex::encode(crate::crypto::xonly(carrier));
         let d = digest(&pubkey, created_at, kind, &tags, &content);
         let sig = k.sign(&message(Purpose::Hot, Alg::MlDsa44, Some(&key_id), &d), rnd);
-        tags.push(vec!["pqsig".into(), hex::encode(key_id), Alg::MlDsa44.id().into(), crate::encoding::b64(&sig)]);
+        tags.push(vec!["pqsig".into(), hex::encode(key_id), crate::encoding::b64(&sig)]);
     }
     Event::sign(carrier, created_at, kind, tags, content, rnd)
 }

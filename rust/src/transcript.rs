@@ -24,7 +24,7 @@ impl Purpose {
 
 /// `tags'`: every `rootsig` and `pqsig` tag removed, order otherwise kept.
 pub fn strip_sig_tags(tags: &Tags) -> Tags {
-    tags.iter().filter(|t| t[0] != "rootsig" && t[0] != "pqsig").cloned().collect()
+    tags.iter().filter(|t| !matches!(t.first().map(String::as_str), Some("rootsig" | "pqsig"))).cloned().collect()
 }
 
 /// `D = SHA-256(serialize(subject, created_at, kind, tags', content))`. For `rootsig` this is

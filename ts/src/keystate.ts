@@ -12,7 +12,7 @@ import { signedMessage, transcriptDigest } from './transcript.ts';
 export type HotStatus = 'active' | 'retired' | 'revoked';
 
 export interface HotEntry {
-  keyId: string; // 16 hex
+  keyId: string; // 16 hex, computed from (alg, pk) (§6); not on the wire
   alg: string;
   pk: Uint8Array;
   status: HotStatus;
@@ -49,14 +49,14 @@ export function hotEntry(alg: string, pk: Uint8Array, status: HotStatus, time: n
   return { keyId: toHex(keyId(alg, pk)), alg, pk, status, time };
 }
 
-/** The tags of §7.2 in canonical order, without `rootsig`. Hot entries are sorted by key_id. */
+/** The tags of §7.2 in canonical order, without `rootsig`. Hot entries are sorted by computed key_id. */
 export function keyStateTags(b: KeyStateBody): string[][] {
   const tags: string[][] = [
     ['v', VERSION_TAG],
     ['pq_id', toHex(b.pqId), toHex(Uint8Array.of(b.nonce))],
     ['root_epoch', String(b.rootEpoch)],
     ['seq', String(b.seq)],
-    ...b.pastRoots.map((r, j) => ['past_root', String(j), r.alg, toB64(r.pk)]),
+    ...b.pastRoots.map((r) => ['past_root', r.alg, toB64(r.pk)]),
     ['root', b.root.alg, toB64(b.root.pk)],
     ['next_root', toHex(b.nextRoot)],
     ['home', toHex(b.home)],
@@ -65,7 +65,7 @@ export function keyStateTags(b: KeyStateBody): string[][] {
   if (b.hotMin) tags.push(['hot_min', b.hotMin]);
   const hot = [...b.hot].sort((x, y) => (x.keyId < y.keyId ? -1 : x.keyId > y.keyId ? 1 : 0));
   for (const h of hot) {
-    const t = ['hot', h.keyId, h.alg, toB64(h.pk), h.status];
+    const t = ['hot', h.alg, toB64(h.pk), h.status];
     if (h.time !== null) t.push(String(h.time));
     tags.push(t);
   }
@@ -94,7 +94,7 @@ export function signKeyState(o: SignKeyStateOptions): Event {
   const unsigned = { pubkey: '', created_at: o.createdAt, kind: o.kindKeyState, tags: keyStateTags(o.body), content: '' };
   const D = transcriptDigest(unsigned, 'root', toHex(o.body.pqId));
   const sig = slhSign(o.rootSk, signedMessage('root', o.body.root.alg, new Uint8Array(0), D), rand);
-  const tags = [...unsigned.tags, ['rootsig', o.body.root.alg, toB64(sig)]];
+  const tags = [...unsigned.tags, ['rootsig', toB64(sig)]];
   return finalizeEvent({ created_at: o.createdAt, kind: o.kindKeyState, tags, content: '' }, o.hostSecret, o.outerRand ?? rand);
 }
 
@@ -114,7 +114,7 @@ export function rootChainAt(id: Identity, epoch: number): Pick<KeyStateBody, 'pq
 export type KeyStateCode =
   | 'bad_event_json' | 'bad_event_id' | 'bad_event_sig' | 'wrong_kind' | 'bad_content'
   | 'bad_tag_structure' | 'bad_version' | 'bad_encoding' | 'unsupported_alg' | 'bad_home'
-  | 'key_id_mismatch' | 'bad_hot_pk' | 'hot_not_sorted' | 'bad_hot_status' | 'exp_missing' | 'exp_too_long'
+  | 'bad_hot_pk' | 'hot_not_sorted' | 'bad_hot_status' | 'exp_missing' | 'exp_too_long'
   | 'time_after_created_at' | 'hot_min_violation' | 'sunset_violation'
   | 'pq_id_mismatch' | 'pq_id_on_curve' | 'pq_id_nonce_not_minimal' | 'bad_rootsig';
 
@@ -127,8 +127,8 @@ class Reject extends Error {
 const reject = (code: KeyStateCode): never => { throw new Reject(code); };
 
 const ELEMENTS: Record<string, number[]> = {
-  v: [2], root_epoch: [2], seq: [2], next_root: [2], home: [2], hot_min: [2],
-  pq_id: [3], root: [3], kem: [3], rootsig: [3], past_root: [4], hot: [5, 6],
+  v: [2], root_epoch: [2], seq: [2], next_root: [2], home: [2], hot_min: [2], rootsig: [2],
+  pq_id: [3], root: [3], kem: [3], past_root: [3], hot: [4, 5],
 };
 
 /** §9.1 step 3.1: tag names in the order and cardinalities of §7.2, and element counts. */
@@ -172,7 +172,7 @@ function validate(input: unknown, config: Config): KeyState {
   checkStructure(event.tags);
   // 3.2 Values, tag by tag
   const body: Partial<KeyStateBody> = { pastRoots: [], hot: [], kem: null, hotMin: null };
-  const rawHot: { keyId: string; alg: string; pk: Uint8Array; status: string; time: number | null }[] = [];
+  const rawHot: { alg: string; pk: Uint8Array; status: string; time: number | null }[] = [];
   let rootsig: Uint8Array = new Uint8Array(0);
   for (const t of event.tags) {
     switch (t[0]) {
@@ -189,13 +189,10 @@ function validate(input: unknown, config: Config): KeyState {
         break;
       }
       case 'seq': body.seq = need(parseDec(t[1]), 'bad_encoding'); break;
-      case 'past_root': {
-        const j = need(parseDec(t[1]), 'bad_encoding');
-        if (j !== body.pastRoots!.length) reject('bad_tag_structure');
-        allowed(ROOT_ALGS, t[2]);
-        body.pastRoots!.push({ alg: t[2], pk: b64Of(t[2], t[3], 'pk') });
+      case 'past_root': // position among the past_root tags is the epoch j
+        allowed(ROOT_ALGS, t[1]);
+        body.pastRoots!.push({ alg: t[1], pk: b64Of(t[1], t[2], 'pk') });
         break;
-      }
       case 'root': allowed(ROOT_ALGS, t[1]); body.root = { alg: t[1], pk: b64Of(t[1], t[2], 'pk') }; break;
       case 'next_root': body.nextRoot = need(parseHex(t[1], 32), 'bad_encoding'); break;
       case 'home': {
@@ -207,26 +204,23 @@ function validate(input: unknown, config: Config): KeyState {
       case 'kem': allowed(KEM_ALGS, t[1]); body.kem = b64Of(t[1], t[2], 'pk'); break;
       case 'hot_min': allowed(HOT_MIN_ALGS, t[1]); body.hotMin = t[1]; break;
       case 'hot': {
-        const kid = need(parseHex(t[1], 8), 'bad_encoding');
-        allowed(HOT_ALGS, t[2]);
-        const pk = b64Of(t[2], t[3], 'pk');
-        const time = t.length === 6 ? need(parseDec(t[5]), 'bad_encoding') : null;
-        rawHot.push({ keyId: toHex(kid), alg: t[2], pk, status: t[4], time });
+        allowed(HOT_ALGS, t[1]);
+        const pk = b64Of(t[1], t[2], 'pk');
+        const time = t.length === 5 ? need(parseDec(t[4]), 'bad_encoding') : null;
+        rawHot.push({ alg: t[1], pk, status: t[3], time });
         break;
       }
-      case 'rootsig':
-        allowed(ROOT_ALGS, t[1]);
-        if (t[1] !== body.root!.alg) reject('bad_tag_structure');
-        rootsig = b64Of(t[1], t[2], 'sig');
+      case 'rootsig': // signed with the current root's algorithm
+        rootsig = b64Of(body.root!.alg, t[1], 'sig');
         break;
     }
   }
   // 4. Hot entries, one at a time
   let prev: string | null = null;
-  for (const h of rawHot) {
-    if (toHex(keyId(h.alg, h.pk)) !== h.keyId) reject('key_id_mismatch');
-    if (isClassical(h.alg) && !isValidXOnly(h.pk)) reject('bad_hot_pk');
-    if (prev !== null && !(h.keyId > prev)) reject('hot_not_sorted');
+  for (const raw of rawHot) {
+    if (isClassical(raw.alg) && !isValidXOnly(raw.pk)) reject('bad_hot_pk');
+    const h = { ...raw, keyId: toHex(keyId(raw.alg, raw.pk)) };
+    if (prev !== null && !(h.keyId > prev)) reject('hot_not_sorted'); // strict: also catches duplicates
     prev = h.keyId;
     if (!['active', 'retired', 'revoked'].includes(h.status) || (h.status !== 'active' && h.time === null)) reject('bad_hot_status');
     const activeClassical = h.status === 'active' && isClassical(h.alg);

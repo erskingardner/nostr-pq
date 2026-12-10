@@ -4,7 +4,7 @@ use crate::code::Code;
 use crate::consts::Config;
 use crate::event::Event;
 use crate::keystate::{Status, Verified, verify_key_state};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -35,8 +35,9 @@ pub struct Tracked {
     pub current: Verified,
     /// Set by a fork; cleared by accepting a state with a higher `root_epoch`.
     pub tainted_epoch: Option<u64>,
-    /// Pubkeys seen publishing a copy of `current` (the home key and mirrors).
-    pub hosts: BTreeSet<[u8; 32]>,
+    /// Some copy of `current` came under its own home key: the home key's consent to
+    /// attribution rule 2 (§10.1).
+    pub home_seen: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -56,9 +57,9 @@ impl Tracker {
             Ok(v) => v,
             Err(code) => return Offer::Rejected(code), // S1: unavailability, not a change
         };
+        let under_home = s.host == s.state.home;
         let Some(t) = self.ids.get_mut(&s.state.pq_id) else {
-            let hosts = BTreeSet::from([s.host]);
-            self.ids.insert(s.state.pq_id, Tracked { current: s, tainted_epoch: None, hosts });
+            self.ids.insert(s.state.pq_id, Tracked { current: s, tainted_epoch: None, home_seen: under_home });
             return Offer::Accepted; // S2
         };
         let c = &t.current;
@@ -69,7 +70,7 @@ impl Tracker {
         if s_pos == c_pos {
             // S4
             if s.digest == c.digest {
-                t.hosts.insert(s.host);
+                t.home_seen |= under_home;
                 return Offer::Duplicate;
             }
             t.tainted_epoch = Some(c.state.root_epoch);
@@ -82,7 +83,8 @@ impl Tracker {
         if t.tainted_epoch.is_some_and(|e| s.state.root_epoch > e) {
             t.tainted_epoch = None;
         }
-        t.hosts = BTreeSet::from([s.host]);
+        // Consent carries over while home is unchanged: only this identity's root signs states.
+        t.home_seen = under_home || (t.home_seen && s.state.home == t.current.state.home);
         t.current = s;
         Offer::Accepted
     }

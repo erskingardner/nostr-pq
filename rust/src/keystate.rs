@@ -4,7 +4,7 @@ use crate::alg::{self, Alg};
 use crate::code::Code;
 use crate::consts::{Config, MAX_CLASSICAL_EXP, MAX_HOT_KEYS, MAX_ROOT_EPOCH, VERSION_TAG, label};
 use crate::crypto::{Randomness, RootKey, is_valid_xonly, slh_dsa_verify};
-use crate::encoding::{b64, b64_exact, decimal, hex_exact, hex8, hex32};
+use crate::encoding::{b64, b64_exact, decimal, hex_exact, hex32};
 use crate::event::{Event, Tags};
 use crate::framing::h;
 use crate::identity::{PubKey, check_identity};
@@ -47,7 +47,7 @@ impl HotKey {
     }
 
     fn tag(&self) -> Vec<String> {
-        let mut t = vec!["hot".into(), hex::encode(self.key_id()), self.alg.id().into(), b64(&self.pk)];
+        let mut t = vec!["hot".into(), self.alg.id().into(), b64(&self.pk)];
         match self.status {
             Status::Active { exp: None } => t.push("active".into()),
             Status::Active { exp: Some(x) } => t.extend(["active".into(), x.to_string()]),
@@ -87,8 +87,8 @@ impl KeyState {
             vec![s("root_epoch"), self.root_epoch.to_string()],
             vec![s("seq"), self.seq.to_string()],
         ];
-        for (j, r) in self.past_roots.iter().enumerate() {
-            tags.push(vec![s("past_root"), j.to_string(), s(r.alg.id()), b64(&r.pk)]);
+        for r in &self.past_roots {
+            tags.push(vec![s("past_root"), s(r.alg.id()), b64(&r.pk)]);
         }
         tags.push(vec![s("root"), s(self.root.alg.id()), b64(&self.root.pk)]);
         tags.push(vec![s("next_root"), hex::encode(self.next_root)]);
@@ -120,7 +120,7 @@ impl KeyState {
     }
 }
 
-/// `["rootsig", alg, b64(sig)]` over `tags` (any `rootsig`/`pqsig` in them is ignored).
+/// `["rootsig", b64(sig)]` over `tags` (any `rootsig`/`pqsig` in them is ignored).
 pub fn rootsig_tag(
     tags: &Tags,
     pq_id_hex: &str,
@@ -131,7 +131,7 @@ pub fn rootsig_tag(
 ) -> Vec<String> {
     let d = digest(pq_id_hex, created_at, kind, tags, "");
     let sig = root.sign(&message(Purpose::Root, Alg::SlhDsaSha2_256s, None, &d), rnd);
-    vec!["rootsig".into(), Alg::SlhDsaSha2_256s.id().into(), b64(&sig)]
+    vec!["rootsig".into(), b64(&sig)]
 }
 
 /// A key-state that passed §9.1.
@@ -202,10 +202,9 @@ fn check_grammar(tags: &Tags) -> Result<(), Code> {
         return Err(Code::BadTagStructure);
     }
     let arity_ok = tags.iter().all(|t| match t[0].as_str() {
-        "v" | "root_epoch" | "seq" | "next_root" | "home" | "hot_min" => t.len() == 2,
-        "pq_id" | "root" | "kem" | "rootsig" => t.len() == 3,
-        "past_root" => t.len() == 4,
-        "hot" => t.len() == 5 || t.len() == 6,
+        "v" | "root_epoch" | "seq" | "next_root" | "home" | "hot_min" | "rootsig" => t.len() == 2,
+        "pq_id" | "root" | "kem" | "past_root" => t.len() == 3,
+        "hot" => t.len() == 4 || t.len() == 5,
         _ => false,
     });
     if arity_ok { Ok(()) } else { Err(Code::BadTagStructure) }
@@ -213,7 +212,6 @@ fn check_grammar(tags: &Tags) -> Result<(), Code> {
 
 /// A `hot` tag after step 3: encodings checked, status not yet interpreted.
 struct HotRaw<'a> {
-    key_id: [u8; 8],
     alg: Alg,
     pk: Vec<u8>,
     status: &'a str,
@@ -223,6 +221,7 @@ struct HotRaw<'a> {
 /// Step 3, values: walks the (already well-formed) tag list in order.
 fn parse_values(tags: &Tags) -> Result<(KeyState, Vec<HotRaw<'_>>, Vec<u8>), Code> {
     use Code::{BadEncoding as Enc, BadTagStructure as Structure, UnsupportedAlg as Unsupported};
+    // Element counts were checked by `check_grammar`, so indexing below cannot fail.
     let mut it = tags.iter().peekable();
     let mut next = || it.next().expect("grammar checked");
 
@@ -243,12 +242,9 @@ fn parse_values(tags: &Tags) -> Result<(KeyState, Vec<HotRaw<'_>>, Vec<u8>), Cod
         Ok(PubKey { alg, pk: b64_exact(pk, alg.pk_len()).ok_or(Enc)? })
     };
     let mut past_roots = Vec::new();
-    for j in 0..root_epoch {
+    for _ in 0..root_epoch {
         let t = next();
-        if decimal(&t[1]).ok_or(Enc)? != j {
-            return Err(Structure);
-        }
-        past_roots.push(root_pk(&t[2], &t[3])?);
+        past_roots.push(root_pk(&t[1], &t[2])?);
     }
     let t = next();
     let root = root_pk(&t[1], &t[2])?;
@@ -270,21 +266,16 @@ fn parse_values(tags: &Tags) -> Result<(KeyState, Vec<HotRaw<'_>>, Vec<u8>), Cod
     }
     let mut hot = Vec::new();
     while let Some(t) = it.next_if(|t| t[0] == "hot") {
-        let key_id = hex8(&t[1]).ok_or(Enc)?;
-        let alg = alg::in_slot(&t[2], alg::HOT_ALGS).ok_or(Unsupported)?;
-        let pk = b64_exact(&t[3], alg.pk_len()).ok_or(Enc)?;
-        let time = match t.get(5) {
+        let alg = alg::in_slot(&t[1], alg::HOT_ALGS).ok_or(Unsupported)?;
+        let pk = b64_exact(&t[2], alg.pk_len()).ok_or(Enc)?;
+        let time = match t.get(4) {
             Some(s) => Some(decimal(s).ok_or(Enc)?),
             None => None,
         };
-        hot.push(HotRaw { key_id, alg, pk, status: &t[4], time });
+        hot.push(HotRaw { alg, pk, status: &t[3], time });
     }
     let t = it.next().expect("grammar checked");
-    let sig_alg = alg::in_slot(&t[1], alg::ROOT_ALGS).ok_or(Unsupported)?;
-    if sig_alg != root.alg {
-        return Err(Structure);
-    }
-    let rootsig = b64_exact(&t[2], sig_alg.sig_len()).ok_or(Enc)?;
+    let rootsig = b64_exact(&t[1], root.alg.sig_len()).ok_or(Enc)?;
 
     let state =
         KeyState { pq_id, nonce, root_epoch, seq, past_roots, root, next_root, home, kem, hot_min, hot: vec![] };
@@ -295,16 +286,14 @@ fn parse_values(tags: &Tags) -> Result<(KeyState, Vec<HotRaw<'_>>, Vec<u8>), Cod
 fn check_hot(mut state: KeyState, raw: &[HotRaw], created_at: u64, cfg: &Config) -> Result<KeyState, Code> {
     let mut prev: Option<[u8; 8]> = None;
     for k in raw {
-        if key_id(k.alg, &k.pk) != k.key_id {
-            return Err(Code::KeyIdMismatch);
-        }
         if k.alg == Alg::SchnorrSecp256k1 && !is_valid_xonly(&k.pk) {
             return Err(Code::BadHotPk);
         }
-        if prev.is_some_and(|p| p >= k.key_id) {
+        let id = key_id(k.alg, &k.pk);
+        if prev.is_some_and(|p| p >= id) {
             return Err(Code::HotNotSorted);
         }
-        prev = Some(k.key_id);
+        prev = Some(id);
         let status = match (k.status, k.time) {
             ("active", exp) => Status::Active { exp },
             ("retired", Some(at)) => Status::Retired { at },

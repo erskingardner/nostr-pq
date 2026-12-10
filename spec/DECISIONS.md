@@ -111,6 +111,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   everything in the FIPS context.
 - **Why:** same content as mptfire's round-2 construction, framed per D-006. For `rootsig`,
   `key_id` is the empty string, since a root is identified by its position in the chain.
+  *(v0.3: `rootsig` no longer carries an alg either; see D-036.)*
 
 ### D-015 · `rootsig` / `pqsig` must be the last tag; at most one each; never both
 - **Alternatives:** any position; several `pqsig`s.
@@ -201,7 +202,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   chain" nit. Relay event-size limits bind long before these do. The author asked for at least
   5–10 standby roots; each costs one SLH-DSA keygen at genesis and nothing on the wire until used.
 
-### D-027 · Reason codes and check order are normative
+### D-027 · Reason codes and check order are normative *(superseded by D-037)*
 - **Why:** negative vectors should assert *why* an input is rejected, not just *that* it is.
   Otherwise an implementation that rejects for the wrong reason passes. Most negative vectors
   contain a single fault; the `order-*` vectors deliberately contain two, to pin the order of
@@ -255,12 +256,14 @@ can reproduce exactly. All are now in the wire spec.
   one code (D-027), and an event with two faults must give the same code everywhere.
 - **`bad_event_json` is precise:** exactly the seven NIP-01 keys (superseded "unknown fields
   ignored" after M3-007), `created_at` in `0 … 2⁵³−1` and `kind` in `0 … 65535` written as plain
-  digits, tags non-empty arrays of strings.
+  digits, tags non-empty arrays of strings. *(v0.3, D-037: these strict-parsing rules are a
+  SHOULD and their vectors are advisory.)*
 - **`revoked_at` may not move later** across states (S5). *Why:* moving it later would
   re-validate a thief's events dated in between, i.e. a partial un-revocation.
 - **Verifiers track the hosts of the current state** for attribution rule 2 (an untagged event
   counts only if its key hosts a copy). Reset on accept, extended on duplicate. If several
   identities qualify, the smallest `pq_id` wins (determinism only; it can't happen honestly).
+  *(Superseded in v0.3 by D-036: rule 2 goes through `home` only; there is no hosts set.)*
 - **`bad_pqsig_tag`** is a new daily code for a malformed `pqsig` tag; a well-formed tag with a
   signature of the wrong length is `bad_pqsig`.
 - **`Host_k` for an invalid scalar does not exist**; producers use the next index.
@@ -268,6 +271,46 @@ can reproduce exactly. All are now in the wire spec.
   outcome once the identity is known, including `invalid:*` from steps 4–5 (M3-010).
 - **Vector-only fixed randomness:** vectors may sign with caller-supplied randomness to show
   that verifiers don't assume determinism (`full-epoch0-mirror`).
+
+### D-036 · No redundant fields on the wire; attribution through `home` only (v0.3)
+After M3, with both implementations written, five simplifications (author, 2026-12-10):
+- **Picked:**
+  - `hot` is `["hot", alg, b64(pk), status, time?]`; entries are sorted by the *computed*
+    `key_id`. `past_root` is `["past_root", alg, b64(pk)]` (position gives the epoch).
+    `rootsig` is `["rootsig", b64(sig)]` (the alg is the current root's). `pqsig` is
+    `["pqsig", key_id, b64(sig)]` (the alg is the named key's).
+  - Codes `key_id_mismatch` and `alg_mismatch` are gone. New daily code `pqsig_key_classical`:
+    `pqsig` names a key that exists but is classical.
+  - Attribution rule 2 (an untagged event): `E.pubkey` equals some tracked state's `home`, that
+    key is a Schnorr hot entry of that state, of any status, and the verifier has seen that
+    state published under its home (`home_seen`, which carries over to a newer state with the
+    same home). The hosts set (D-035) is replaced by this one flag. *(The first v0.3 draft had no `home_seen`; M3-017 showed that let anyone claim,
+    or revoke, someone else's npub.)*
+  - `ks` is `["ks", "<e>", "<seq>"]`, exactly three elements.
+- **Alternatives:** keep the v0.2 forms, where each redundant field had to match a computed
+  value and so had its own reject code and its own negative vectors.
+- **Why:** a field a verifier can compute can only be wrong, never informative. Each one cost a
+  check, a code, an order rule and vectors in both implementations. Rule 2 through `home` needs
+  one flag instead of a set of hosts (M3-004 showed the set was hard to test), and the flag is
+  exactly the home key's consent (§7.6 Bindings). Honest owners always publish under home (§12),
+  so the flag only ever stays false for a mirror-only copy or a hostile claim. `ks` as two
+  elements avoids a second parser for `<e>:<seq>`. Size: about 20 bytes less per hot entry.
+- **Cost:** a verifier can't look up a `pqsig` key by `key_id` without first computing the
+  `key_id`s of the hot keys; that is one hash per hot key, once per state.
+
+### D-037 · Accept/reject is normative; reason codes and check order are recommended (v0.3)
+- **Picked:** whether an input is accepted (and the daily outcome class) is normative. The
+  reason codes and the §9.1 / §10.2 check order are RECOMMENDED. Strict JSON *spelling*
+  (unknown or repeated keys, signed / fractional / exponent integers) is a SHOULD, and those
+  vectors carry `"advisory": true`; accept/reject is normative for every other input. Value
+  bounds (`created_at ≤ MAX_INT`, `kind ≤ 65535`), non-empty tags and the surrogate rule stay
+  normative, because they change serialization and so the `id` (M3-019).
+- **Alternatives:** D-027 (codes and order normative); leave JSON strictness unspecified.
+- **Why:** an implementer who checks cheapest-first (for example the outer signature before a
+  42 KB `rootsig`) should still conform. Codes stay in the vectors so implementations can
+  compare notes, and the `order-*` vectors still pin the recommended order. JSON parsing is
+  NIP-01's business; this spec shouldn't make a relay that accepts `"kind": 1.0e0` everywhere
+  else non-conforming here.
 
 ## 2. Implementation disagreements (M3)
 
@@ -479,3 +522,161 @@ None of these entries changes bytes on the wire, so none bumps the spec version 
 - **Kind:** spec gap (minor; BIP-39 already requires NFKD, but nothing here tests it).
 - **Changed:** nothing. **Suggest:** "the passphrase is NFKD-normalized as in BIP-39", plus a
   vector with a composed non-ASCII passphrase.
+
+### M3-017 · v0.3 rule 2 lets any identity claim any npub's untagged events (spec error, security)
+- **Spec (v0.3 §10.1 rule 2, D-036):** an untagged event is attributed to `X` if `E.pubkey` is
+  the `home` of `X`'s current state and is listed there as a Schnorr `hot` entry. "It depends
+  only on the current state."
+- **Implemented:** as written. The vectors agree, and `ts/` does not deviate.
+- **Problem:** the state is signed by `X`'s root, not by the npub. A key-state's outer `pubkey`
+  carries no authority, and a mirror may be published under any key. So Mallory can publish a
+  valid state of her own identity naming Alice's npub `N` as `home` and as an active Schnorr hot
+  key. Every verifier that has seen it then attributes all of Alice's untagged events to
+  Mallory's `pq_id` as `valid`. Alice's key never signed anything for this. I reproduced it
+  against `ts/` with a fresh identity and a stranger's key: `accepted`, then `valid`, attributed
+  to Mallory.
+  - If Alice has her own identity, the smallest-`pq_id` tie-break still hands her events to
+    Mallory, because Mallory can regenerate roots until her `pq_id` is smaller (about two tries).
+  - v0.2 required `N` to host a copy (its outer `sig`), which was exactly `N`'s consent.
+  - §7.6 "Bindings" still defines the home binding as named by `home` *and* hosting a copy. v0.3
+    rule 2 drops the second half, so the two sections now disagree.
+- **Kind:** spec error (a security regression from v0.2), not a vector bug.
+- **Changed:** nothing in `ts/`.
+- **Suggest:** keep "through `home` only", but require home's consent. For example, rule 2
+  applies only if the verifier has seen a copy of `C` whose outer `pubkey` is `C.home`: one
+  boolean per current state, reset on accept and set when the home copy arrives. That copy is
+  the canonical one clients fetch first anyway. Add a vector where a state naming `N` as home
+  arrives only under another key and an untagged `N` event gives `not_pq`.
+- **Resolution (v0.3, before release):** adopted as suggested: a `home_seen` flag (§9.2), set
+  when a copy of `C` arrives under `C.home` (on accept or as a duplicate), required by rule 2
+  (§10.1). New daily cases: `home-copy-not-seen`, `home-copy-seen-as-duplicate`,
+  `newer-state-only-mirrored`, `foreign-identity-revokes-home`,
+  `foreign-identity-loses-to-consented`. Removing the flag from the reference fails them.
+
+### M3-018 · v0.3 vector gaps found by mutation
+- **Rule 2's Schnorr-hot-entry condition is never decisive.** Deleting it (attributing any
+  untagged event signed by a tracked `home`) still passes all daily vectors. Every key-state in
+  `daily.json` lists its home as a hot key. **Suggest:** a PQ-native state whose home
+  (`Host_0`) is not a hot entry, with an untagged home event expecting `not_pq`.
+- **Recommended-order gap:** moving `bad_hot_pk` after `hot_not_sorted` passes all vectors. Since
+  D-037 makes order RECOMMENDED, this is not a conformance gap. It is the one adjacent pair in
+  §9.1 step 4 that no `order-*` case pins.
+- **Caught:** the other v0.3 mutations, i.e. dropping the home check in rule 2, dropping
+  `pqsig_key_classical`, accepting `ks` tags with extra elements, and non-strict `key_id` sorting.
+  Parsing `rootsig` with a fixed length instead of the root's algorithm can't be tested while
+  only one root algorithm exists.
+- **Resolution (v0.3):** new daily case `home-not-hot-untagged` (state `A-home-unlisted`) and
+  keystate case `order-hot-pk-before-sorted`.
+
+### M3-019 · "Accept/reject is normative" vs advisory strict JSON
+- **Spec (v0.3 §9.1, D-037):** "Whether `S` is accepted or rejected is normative", but step 1's
+  strictness is a SHOULD and those vectors are advisory. So acceptance is *not* normative for
+  those inputs, and the text doesn't carve them out. The same applies to the normative daily
+  outcome class, and to relay R1.
+- **Divergence:** some of the advisory items change this spec's own semantics, not just JSON
+  spelling:
+  - `created_at > MAX_INT` contradicts §0 ("upper bound on every decimal integer in this
+    spec"). A JS verifier serializes `2⁵³+1` as `2⁵³`, so a lenient JS verifier and a lenient
+    u64 verifier compute different `id`s and reach different outcomes for the same event.
+  - `kind > 65535` is outside NIP-01.
+  - An empty tag `[]` leaves §9.1 3.1 and §10.2 step 2 (which read the tag name) undefined.
+  - Duplicate keys are the differential-parsing case from M3-006.
+- **Implemented:** strict, as before. Every advisory vector is asserted with its code and labelled
+  `[advisory]` in the test name.
+- **Kind:** spec underspecification.
+- **Changed:** nothing. **Suggest:**
+  - Keep the range and shape bounds normative: `created_at ≤ MAX_INT`, `kind ≤ 65535`, non-empty
+    tags, no unpaired surrogates. They affect this spec's arithmetic and parsing.
+  - Leave only pure spelling advisory: unknown keys, number syntax, and possibly duplicate keys.
+  - State explicitly that the accept/reject rule excludes inputs whose only fault is advisory.
+- **Resolution (v0.3):** adopted. §9.1 step 1 makes the bounds, non-empty tags and surrogates
+  normative; only spelling is advisory. `empty-tag`, `lone-surrogate`, `created-at-above-max-int`
+  and `kind-above-65535` lose the advisory flag (6 advisory cases remain). D-037 updated.
+
+### M3-020 · Small stale or inconsistent text after v0.3
+- §9.2 S1 now says the result is `rejected` (with the §9.1 code). `vectors/README.md`
+  (`keystate-sequence.json`) still lists `rejected:<code>`, and the sequence vectors assert the
+  full string. `ts/` keeps asserting it. The README could say the code part is recommended.
+- §7.5 says a rotation adds "~110 bytes", but §13 still says "about 120 bytes".
+- With `key_id` no longer on the wire, two distinct hot keys whose computed `key_id`s collide
+  can't appear in one state (`hot_not_sorted`). There is no producer rule for this, e.g. "if a
+  new hot key's `key_id` collides, generate another". It's negligible (≈ 2⁻⁴⁶ for 512 keys), but
+  it is a one-liner in §4.2 or §12.
+- **Kind:** documentation. **Changed:** nothing.
+- **Resolution (v0.3):** `vectors/README.md` says the code after `rejected:` is recommended;
+  §7.5 and §13 now agree (about 125 bytes per rotation, measured from the tag); §7.4 tells a
+  producer to generate another key on a `key_id` collision.
+
+### M3-021 · `home_seen` mutations the vectors don't catch
+- **Implemented (`ts/`):** as written. S2 and S5 set `home_seen = (S.pubkey == S.home)`. S4
+  `duplicate` sets it if `S.pubkey == C.home`. Fork, downgrade, `revocation_dropped` and rejected
+  candidates never touch it.
+- **Mutation round:** 11 mutations of the `home_seen` logic, run against `daily.json` and
+  `keystate-sequence.json`.
+  - **Caught (6):**
+    - a duplicate never sets the flag;
+    - a newer state keeps the old flag instead of resetting;
+    - a newer state always sets the flag;
+    - the first accept always sets it;
+    - the first accept never sets it;
+    - rule 2 ignores the flag.
+  - **Survived (5):**
+    1. **Any `duplicate` sets `home_seen`, whatever its `pubkey`.** This is the important one: it
+       re-opens M3-017. Mallory publishes her state under two keys of her own; the second copy is a
+       `duplicate`, and a verifier with this bug attributes the victim's untagged events to her.
+       Every vector that expects the flag to stay false has at most one non-home copy.
+       **Suggest:** a daily case with `A-mirror` and then `A-host-S3`, both duplicates under
+       non-home keys, and an untagged home event expecting `not_pq`; ideally the same for
+       `M-claims-S0` under two keys.
+    2. **On S2/S5, `home_seen` set when the outer `pubkey` is *any* Schnorr hot key of the state,
+       not specifically `home`.** No case first-accepts a copy hosted by a non-home device hot key.
+       **Suggest:** `A-host-S3` offered alone, then an untagged home event expecting `not_pq`.
+    3–5. **A copy under the home key sets the flag on the `fork`, `ignored_downgrade` or
+       `revocation_dropped` path.** The spec is clear that it doesn't (only copies of `C` count),
+       but nothing tests it. Lower priority. A `newer-state-only-mirrored`-style case followed by a
+       home copy of the *older* state, expecting `not_pq`, would pin the downgrade path, which is
+       the realistic one.
+- **Kind:** vector gaps. The spec text is unambiguous. **Changed:** nothing.
+
+- **Resolution (v0.3):** new daily cases `two-mirrors-no-home-copy`, `hot-key-copy-is-not-home`,
+  `home-copy-of-fork`, `home-copy-of-older-state`, `home-copy-dropping-revocation`,
+  `foreign-identity-two-copies` and `moved-home-only-mirrored` (key-states `M-claims-S0-copy`,
+  `A-unrevokes-S2`, `A-home-moved-mirror`). In the reference, "any duplicate sets the flag",
+  "any hot-key host counts as home" and "carry the flag across a home change" each fail them.
+
+### M3-022 · `home_seen` is per state, so a mirror-first update drops attribution (design note)
+- **Spec:** §9.2 resets `home_seen` on every accept to whether that copy is the home copy. The
+  vector `newer-state-only-mirrored` pins it.
+- **Observation:** when the owner publishes `seq + 1` and a client happens to receive it from a
+  mirror first (home relay slow or unreachable), the npub's untagged legacy events flip from
+  `valid` to `not_pq` until the home copy arrives. Carrying the flag forward would be safe when
+  `S.home == C.home` and `C` was home-consented:
+  - the newer state is signed by the same identity's root, which the npub already consented to;
+  - Mallory can't produce a newer state of someone else's identity.
+
+  A home change (the theft-recovery case in §12) would still reset it.
+- **Implemented:** as written (per-state reset). **Kind:** design trade-off, not an error; the
+  strict reading is simpler to state and test. **Changed:** nothing. **Suggest:** consider
+  carrying the flag forward when `home` is unchanged; otherwise leave as is and maybe note the
+  flicker in §9.2.
+- **Resolution (v0.3):** adopted. On S5, `home_seen` carries over when the new state names the
+  same home (§9.2). `newer-state-only-mirrored` became `newer-state-mirrored-same-home`
+  (`valid`); `moved-home-only-mirrored` pins the reset on a home change.
+
+### M3-023 · S5 with a fresh home copy after a non-consented `C` is untested (vector gap)
+- **Spec:** §9.2 S5 sets `home_seen` to "whether `S.pubkey` is its home, or the previous
+  `home_seen` if `S` names the same home". `ts/` implements this as
+  `isHomeCopy(S) || (C.home_seen && S.home == C.home)`.
+- **Mutation:** replace it with the carry part only, `C.home_seen && S.home == C.home`, which
+  ignores a newer state that arrives *as* the home copy. All vectors still pass. 13 of the 14
+  `home_seen` mutations in this round are caught, including "carry regardless of a home change".
+- **Consequence of the bug:** after a state was first seen only through mirrors, the npub's
+  untagged events would stay `not_pq` even once a newer state arrives from home. The same holds
+  after any home move, so after the §12 theft recovery the new home's untagged events would
+  never be attributed.
+- **Kind:** vector gap. **Changed:** nothing. **Suggest:**
+  - offer `A-mirror` (flag false), then a newer state published under home, then an untagged
+    home event expecting `valid`;
+  - the home-move counterpart: `A-home-moved-mirror`'s state published under its new home.
+- **Resolution (v0.3):** new daily cases `moved-home-copy` (key-state `A-home-moved`) and
+  `newer-home-copy-after-mirror`. The carry-only mutation now fails in the reference.
