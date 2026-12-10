@@ -1,0 +1,64 @@
+{
+ "label": "iphone-16e-safari-nojit-2",
+ "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+ "at": "2026-12-10",
+ "note": "Recovered from the server progress log: the phone locked during the last row (SLH-DSA-SHA2-256s sign), so the page never posted. Safari ran without a JIT (js_loop_ns), cause unknown; Lockdown Mode was reported off. Same device and user agent as iphone-16e-safari-1796933125341.json.",
+ "js_loop_ns": 8.75,
+ "results": [
+  {
+   "name": "key-state verify (\u00a79.1), 7 hot keys + KEM",
+   "ts_ms": 174.0,
+   "wasm_ms": 53.0
+  },
+  {
+   "name": "daily verify (\u00a710.2), pqsig over a carrier",
+   "ts_ms": 14.0,
+   "wasm_ms": 10.5
+  },
+  {
+   "name": "SLH-DSA-SHA2-256s verify",
+   "ts_ms": 97.0,
+   "wasm_ms": 19.0
+  },
+  {
+   "name": "SLH-DSA-SHA2-128s verify (comparison)",
+   "ts_ms": 31.0,
+   "wasm_ms": 9.0
+  },
+  {
+   "name": "ML-DSA-44 verify",
+   "ts_ms": 8.5,
+   "wasm_ms": 4.5
+  },
+  {
+   "name": "BIP-340 Schnorr verify",
+   "ts_ms": 1.38,
+   "wasm_ms": 4.88
+  },
+  {
+   "name": "ML-DSA-44 keygen",
+   "ts_ms": 8.0,
+   "wasm_ms": 5.25
+  },
+  {
+   "name": "ML-DSA-44 sign (hedged)",
+   "ts_ms": 20.0,
+   "wasm_ms": 10.0
+  },
+  {
+   "name": "SLH-DSA-SHA2-128s keygen (comparison)",
+   "ts_ms": 4812.0,
+   "wasm_ms": 1288.0
+  },
+  {
+   "name": "SLH-DSA-SHA2-128s sign, hedged (comparison)",
+   "ts_ms": 37338.0,
+   "wasm_ms": 10030.0
+  },
+  {
+   "name": "SLH-DSA-SHA2-256s keygen",
+   "ts_ms": 5114.0,
+   "wasm_ms": 1300.0
+  }
+ ]
+}

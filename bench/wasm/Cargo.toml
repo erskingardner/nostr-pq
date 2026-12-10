@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 nostr-pq = { path = "../../rust" }
 # The custom backend: randomness comes from the page's crypto.getRandomValues (src/lib.rs).
 getrandom = { version = "=0.3.4", features = [] }
+# SLH-DSA-SHA2-128s, timed next to the protocol's 256s for comparison (not used by the protocol).
+slh-dsa = "=0.2.0"
 
 [profile.release]
 opt-level = 3

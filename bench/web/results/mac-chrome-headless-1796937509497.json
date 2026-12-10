@@ -1,0 +1,92 @@
+{
+  "label": "mac-chrome-headless",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "at": "2026-12-10T21:18:29.494Z",
+  "js_loop_ns": 0.27500003576278687,
+  "results": [
+    {
+      "name": "key-state verify (§9.1), 7 hot keys + KEM",
+      "ts_ms": 2.837500035762787,
+      "ts_calls": 440,
+      "wasm_ms": 1.140625,
+      "wasm_calls": 1184
+    },
+    {
+      "name": "daily verify (§10.2), pqsig over a carrier",
+      "ts_ms": 0.4515625014901161,
+      "ts_calls": 2880,
+      "wasm_ms": 0.26640624925494194,
+      "wasm_calls": 4992
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s verify",
+      "ts_ms": 1.0531249940395355,
+      "ts_calls": 1280,
+      "wasm_ms": 0.7468750029802322,
+      "wasm_calls": 1696
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s verify (comparison)",
+      "ts_ms": 0.3656249940395355,
+      "ts_calls": 3520,
+      "wasm_ms": 0.3500000014901161,
+      "wasm_calls": 3584
+    },
+    {
+      "name": "ML-DSA-44 verify",
+      "ts_ms": 0.09726562537252903,
+      "ts_calls": 13056,
+      "wasm_ms": 0.11367187649011612,
+      "wasm_calls": 11520
+    },
+    {
+      "name": "BIP-340 Schnorr verify",
+      "ts_ms": 0.1875,
+      "ts_calls": 6784,
+      "wasm_ms": 0.10976562462747097,
+      "wasm_calls": 11776
+    },
+    {
+      "name": "ML-DSA-44 keygen",
+      "ts_ms": 0.09687500074505806,
+      "ts_calls": 13312,
+      "wasm_ms": 0.12851562537252903,
+      "wasm_calls": 10496
+    },
+    {
+      "name": "ML-DSA-44 sign (hedged)",
+      "ts_ms": 0.22890624776482582,
+      "ts_calls": 5760,
+      "wasm_ms": 0.4703125059604645,
+      "wasm_calls": 2752
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s keygen (comparison)",
+      "ts_ms": 43.200000286102295,
+      "ts_calls": 3,
+      "wasm_ms": 45.59999990463257,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s sign, hedged (comparison)",
+      "ts_ms": 330.5,
+      "ts_calls": 3,
+      "wasm_ms": 346.69999980926514,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s keygen",
+      "ts_ms": 44.5,
+      "ts_calls": 3,
+      "wasm_ms": 42.90000009536743,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s sign (hedged)",
+      "ts_ms": 739.1999998092651,
+      "ts_calls": 3,
+      "wasm_ms": 536.5,
+      "wasm_calls": 3
+    }
+  ]
+}

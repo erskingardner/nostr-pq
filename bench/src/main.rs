@@ -5,6 +5,7 @@
 //! nostr-pq-bench timings                     native timings of primitives and verification
 //! nostr-pq-bench gen-authors N STATES NOTES  N identities: key-states and one note each (JSONL)
 //! nostr-pq-bench verify STATES NOTES         time verifying them, 1 thread and all threads
+//! nostr-pq-bench slh-params                  SLH-DSA-SHA2-128s against 256s: sizes and timings
 //! ```
 //!
 //! Keys are derived from fixed labels, so every run measures the same events.
@@ -399,6 +400,41 @@ fn verify(states_path: &str, notes_path: &str) {
     );
 }
 
+// ---------------------------------------------------------------- slh-params
+
+/// What the root signature would cost with another FIPS 205 parameter set, for feedback on
+/// XX.md. The protocol only uses 256s; this calls the same RustCrypto crate directly.
+/// `n` is the parameter set's security parameter in bytes (16 for 128s, 32 for 256s).
+fn slh_row<P: slh_dsa::ParameterSet>(n: usize) {
+    use slh_dsa::signature::Keypair;
+    let (msg, ctx, seed) = ([7u8; 100], b"nostr-pq bench", [7u8; 96]);
+    let keygen = || slh_dsa::SigningKey::<P>::slh_keygen_internal(&seed[..n], &seed[n..2 * n], &seed[2 * n..3 * n]);
+    let sk = keygen();
+    let vk = sk.verifying_key();
+    let sign = || sk.try_sign_with_context(&msg, ctx, Some(&seed[..n])).unwrap();
+    let sig = sign();
+    let (pk_len, sig_len) = (vk.to_bytes().len(), sig.to_bytes().len());
+    let slow = Duration::from_secs(3);
+    let (kg, sg) = (median(5, slow, keygen).0, median(5, slow, sign).0);
+    let vf = median(20, Duration::from_secs(1), || vk.try_verify_with_context(&msg, ctx, &sig).is_ok()).0;
+    let b64 = |len: usize| len.div_ceil(3) * 4;
+    println!(
+        "| {} | {pk_len} | {sig_len} | {} | {} | {} | {} |",
+        P::NAME,
+        b64(sig_len),
+        fmt(kg),
+        fmt(sg),
+        fmt(vf)
+    );
+}
+
+fn slh_params() {
+    println!("| Parameter set | Public key | Signature | Signature, base64 | Keygen | Sign (hedged) | Verify |");
+    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    slh_row::<slh_dsa::Sha2_128s>(16);
+    slh_row::<slh_dsa::Sha2_256s>(32);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -406,9 +442,10 @@ fn main() {
         ["timings"] => timings(),
         ["gen-authors", n, s, notes] => gen_authors(n.parse().expect("N"), s, notes),
         ["verify", s, notes] => verify(s, notes),
+        ["slh-params"] => slh_params(),
         _ => {
             eprintln!(
-                "usage: nostr-pq-bench sizes | timings | gen-authors N STATES NOTES | verify STATES NOTES"
+                "usage: nostr-pq-bench sizes | timings | gen-authors N STATES NOTES | verify STATES NOTES | slh-params"
             );
             std::process::exit(2)
         }

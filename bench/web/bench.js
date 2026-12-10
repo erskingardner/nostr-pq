@@ -62,6 +62,9 @@ async function main() {
   const mlSig = pq.mlDsaSign(ml.sk, msg, 'deterministic');
   const ssk = new Uint8Array(32).fill(7), m32 = new Uint8Array(32).fill(1);
   const spk = pq.schnorrPublicKey(ssk), ssig = pq.schnorrSign(ssk, m32, 'deterministic');
+  const s128 = pq.slh_dsa_sha2_128s, sctx = { context: new TextEncoder().encode('nostr-pq bench') };
+  const k128 = s128.keygen(new Uint8Array(48).fill(7));
+  const sig128 = s128.sign(msg, k128.secretKey, sctx);
   const cfg = pq.defaultConfig();
   const verifier = new pq.Verifier(cfg);
   if (verifier.offerKeyState(stateJson) !== 'accepted') throw new Error('state not accepted (ts)');
@@ -83,13 +86,23 @@ async function main() {
       ok(r.outcome === 'valid');
     }, () => ok(w.daily_verify(c.now))],
     ['SLH-DSA-SHA2-256s verify', () => ok(pq.pqVerify(pq.SLH, root.pk, msg, rootSig)), () => ok(w.slh_verify())],
+    ['SLH-DSA-SHA2-128s verify (comparison)', () => ok(s128.verify(sig128, msg, k128.publicKey, sctx)), () => ok(w.slh128_verify())],
     ['ML-DSA-44 verify', () => ok(pq.pqVerify(pq.MLDSA44, ml.pk, msg, mlSig)), () => ok(w.ml_verify())],
     ['BIP-340 Schnorr verify', () => ok(pq.schnorrVerify(spk, m32, ssig)), () => ok(w.schnorr_verify())],
     ['ML-DSA-44 keygen', () => pq.mlDsaKeygen(new Uint8Array(32).fill(9)), () => w.ml_keygen()],
     ['ML-DSA-44 sign (hedged)', () => pq.mlDsaSign(ml.sk, msg), () => ok(w.ml_sign())],
+    ['SLH-DSA-SHA2-128s keygen (comparison)', () => s128.keygen(new Uint8Array(48).fill(9)), () => w.slh128_keygen(), slow],
+    ['SLH-DSA-SHA2-128s sign, hedged (comparison)', () => s128.sign(msg, k128.secretKey, sctx), () => ok(w.slh128_sign()), slow],
     ['SLH-DSA-SHA2-256s keygen', () => pq.slhKeygen(new Uint8Array(96).fill(9)), () => w.slh_keygen(), slow],
     ['SLH-DSA-SHA2-256s sign (hedged)', () => pq.slhSign(root.sk, msg), () => ok(w.slh_sign()), slow],
   ];
+
+  // A pure-JS loop, to tell a JIT-enabled engine from an interpreter (Lockdown Mode, iOS
+  // Low Power or a throttled tab): about 1 ns per iteration with a JIT, tens without.
+  const loop = await time(() => { let x = 0; for (let i = 0; i < 1e6; i++) x = (x + i * 7) | 0; return x; });
+  const jsLoopNs = loop.ms; // ms per 10^6 iterations = ns per iteration
+  log(`JS loop: ${jsLoopNs.toFixed(2)} ns per iteration\n`);
+  fetch(`progress?${encodeURIComponent(`${label}: JS loop ${jsLoopNs.toFixed(2)} ns/iter`)}`).catch(() => {});
 
   const results = [];
   log('operation'.padEnd(46) + 'ts (noble)'.padStart(14) + 'wasm (Rust)'.padStart(14));
@@ -105,7 +118,7 @@ async function main() {
   await fetch('results', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ label, userAgent: navigator.userAgent, at: new Date().toISOString(), results }),
+    body: JSON.stringify({ label, userAgent: navigator.userAgent, at: new Date().toISOString(), js_loop_ns: jsLoopNs, results }),
   });
   log('\nposted results');
 }

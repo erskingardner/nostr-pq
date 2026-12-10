@@ -778,6 +778,26 @@ strfry's default is below `MIN_RELAY_EVENT_SIZE` (R10), so operators raise
 `events.maxEventSize`; the local test setup runs strfry at 1 MiB. On an unchanged strfry a
 key-state still fits at any epoch with up to about 200 Schnorr or 13 ML-DSA-44 hot keys.
 
+### 13.1 Fetching and verifying on demand (informative)
+
+A key-state is about 42 KB, almost all of it `rootsig`, and verifying one costs one SLH-DSA
+verify: about 0.3 ms native and 1–3 ms in a desktop browser. For 1,000 authors that's 42 MB
+and 3.5 s of verifying in TypeScript. Nothing here requires fetching up front, so clients keep
+it off the critical path:
+
+- **Fetch when an event names an identity.** Fetch a key-state when an event about to be shown
+  carries a `pq_id` tag (§10). Untagged events need no fetch, since §10.1 rule 2 only looks at
+  identities the client already tracks. To learn whether a followed account has upgraded, ask
+  for key-states published under its pubkey (its home copy), and cache a negative answer for a
+  while.
+- **Verify once.** Keep the tracked record per `pq_id` (§9.2: `C`, `home_seen`, taint), and
+  skip any event id already accepted. A repeat of the same id has the same author and content,
+  so it can't change the record.
+- **Refetch when told.** Refetch an identity when a `ks` tag (§9.3) says `C` is stale, and
+  otherwise on a slow timer.
+- **Verify off the UI thread** (a worker), since one SLH-DSA verify on a slow phone takes tens
+  of milliseconds.
+
 ## 14. Open issues
 
 1. **Phase 3 envelope.** Pending convergence with #2575's `"v1:" + base64url(suite_id ‖ …)`

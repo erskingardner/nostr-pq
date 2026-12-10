@@ -4,7 +4,7 @@ Results are in [RESULTS.md](RESULTS.md). Everything here runs locally with gener
 
 | Path | What it measures |
 | --- | --- |
-| `src/main.rs` | native (Rust reference): event sizes, timings, the 1,000-author corpus |
+| `src/main.rs` | native (Rust reference): event sizes, timings, 128s against 256s, the 1,000-author corpus |
 | `coldstart.mjs` | publish the corpus to a local relay, fetch it as a fresh client, verify with `ts/` |
 | `wasm/` | the Rust reference as a WebAssembly module (plain C ABI, no bindings generator) |
 | `web/` | a browser page timing `ts/` (noble) and `wasm/` side by side, and a server that collects results |
@@ -14,6 +14,7 @@ Results are in [RESULTS.md](RESULTS.md). Everything here runs locally with gener
 ```sh
 cargo run --release -- sizes
 cargo run --release -- timings
+cargo run --release -- slh-params   # SLH-DSA-SHA2-128s against 256s (comparison for XX.md)
 cargo run --release -- gen-authors 1000 data/authors-states.jsonl data/authors-notes.jsonl
 cargo run --release -- verify data/authors-states.jsonl data/authors-notes.jsonl
 ```

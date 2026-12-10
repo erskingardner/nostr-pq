@@ -3,17 +3,17 @@
 Wire spec v0.3, measured 2026-12-10. How to reproduce each table is in [README.md](README.md).
 
 **Machine:** Apple M4 Max (14 cores), macOS 27.2.1. Rust reference with crates pinned as in
-`rust/Cargo.toml`, release build. Node 24.22.1. Headless Chrome 158. Phone: iPhone 16e in Lockdown
-Mode (see [Phone](#phone-iphone-16e-safari-lockdown-mode-no-jit)).
+`rust/Cargo.toml`, release build. Node 24.22.1. Headless Chrome 158. Phone: iPhone 16e, whose Safari
+ran without a JIT (see [Phone](#phone-iphone-16e-safari-without-a-jit)).
 
 **Summary.**
-- A key-state is about **42 KB**, and 40.5 KB of that is the SLH-DSA `rootsig`. Rotations and
+- A key-state is about **42 KB**, and 39.7 KB of that is the SLH-DSA `rootsig`. Rotations and
   Schnorr devices barely change it. 30 ML-DSA-44 devices bring it to 96 KB, and the largest state
   the limits allow is 958 KB, just under the 1 MiB floor (R10).
 - Verifying one is cheap: **0.32 ms** natively, 1.1 ms (WASM) to 2.9 ms (JS) in a desktop browser.
   Signing one is the slow part: 141 ms natively, 0.5–0.7 s in a desktop browser. It happens only
   when the state changes, on the signer.
-- **Phone, worst case (Lockdown Mode, no JIT):** a key-state verify takes 35 ms (WASM) to
+- **Phone, worst case (Safari without a JIT):** a key-state verify takes 35 ms (WASM) to
   122 ms (JS), and an SLH-DSA sign takes 16–74 s, so signing on such a phone is impractical.
 - **Cold start for 1,000 authors is bandwidth-bound:** 42 MB to fetch, then 0.3 s (Rust) or
   3.5 s (JS) to verify on one core. SLH-DSA signatures are random bytes, so WebSocket
@@ -104,11 +104,16 @@ and faster than WASM for ML-DSA-44. The full key-state verify is 2.5× slower in
 also does strict JSON parsing, base64 decoding and BIP-340, where the Rust path is faster. Neither engine is near a budget that matters: a client verifies a
 key-state once per identity per change.
 
-### Phone: iPhone 16e, Safari, Lockdown Mode (no JIT)
+### Phone: iPhone 16e, Safari without a JIT
 
-The test phone runs with Lockdown Mode on, which turns off Safari's JavaScript JIT, so both
-engines run interpreted. This is the worst case for a phone; normal-mode numbers are not
-measured yet. The page was served over the LAN and opened with `devicectl`. Safari's timer
+On the test phone, Safari ran both engines interpreted. A plain JS loop took 8.75 ns per
+iteration, against 0.28 ns in desktop Chrome. The cause is unknown: Lockdown Mode, which turns
+the JIT off, was reported off. Treat this as the worst case for a phone; numbers with a JIT
+are still to measure. The page was served over the LAN and opened with `devicectl`. The table is the first run
+(`web/results/iphone-16e-safari-1796933125341.json`). A second run
+(`iphone-16e-safari-nojit-2.json`, recovered from the server log after the phone locked
+before the last row) agrees within 25% on every row except key-state verify (174 ms JS,
+53 ms WASM), so phone numbers are good to about ±25%. Safari's timer
 has 1 ms resolution, so fast operations are timed in batches.
 
 | Operation | TS (noble) | WASM (Rust) | Desktop Chrome, WASM |
@@ -128,10 +133,41 @@ Schnorr, at 7×), so WASM's lead over JS grows to 4–5× for SLH-DSA. Schnorr i
 noble's JS is 3.6× faster than the WASM libsecp256k1 build here. What it means:
 
 - **Verifying is still workable.** One key-state takes 35 ms in WASM, and a feed of 1,000 new
-  authors about 35 s (2 min in JS) of CPU, so a Lockdown client should verify lazily and cache.
-- **A Lockdown phone is a poor root signer.** Each state change costs 16 s in WASM or 74 s in
+  authors about 35 s (2 min in JS) of CPU, so such a client should verify lazily and cache
+  (wire spec §13.1).
+- **A phone without a JIT is a poor root signer.** Each state change costs 16 s in WASM or 74 s in
   JS, and genesis (11 root keygens for the default chain of 10, plus a sign) about 30 s
   (2 min in JS). A JIT-enabled phone should be far faster, but that run is still to do.
+
+## Root parameter set: SLH-DSA-SHA2-128s for comparison
+
+The protocol uses SLH-DSA-SHA2-256s (NIST Category 5) for roots. For feedback on XX.md
+(F-022), here is the Category 1 set from the same libraries. Native: `cargo run --release --
+slh-params`; browser rows come from the same page as above. Keygen, signing and verifying here
+call the crates directly with a context string, outside the protocol.
+
+| | 256s | 128s |
+| --- | ---: | ---: |
+| public key | 64 B | 32 B |
+| signature (base64) | 29,792 B (39,724) | 7,856 B (10,476) |
+| base key-state: 1 Schnorr hot key + KEM (computed) | 42,235 B | 12,943 B |
+| a rotation (`past_root`) (computed) | 125 B | 81 B |
+| ML-DSA-44 hot keys that fit a default strfry (64 KiB) | 13 | 29 |
+| 1,000 authors' key-states on cold start | 42 MB | 13 MB |
+| keygen, native | 10.3 ms | 10.8 ms |
+| sign, native | 143 ms | 81 ms |
+| verify, native | 195 µs | 84 µs |
+| keygen, Chrome: TS / WASM | 44.5 / 42.9 ms | 43.2 / 45.6 ms |
+| sign, Chrome: TS / WASM | 739 / 537 ms | 331 / 347 ms |
+| verify, Chrome: TS / WASM | 1.05 / 0.75 ms | 0.37 / 0.35 ms |
+| keygen, iPhone without JIT: TS / WASM | 5.1 / 1.30 s | 4.8 / 1.29 s |
+| sign, iPhone without JIT: TS / WASM (256s from the first run) | 73.5 / 15.8 s | 37.3 / 10.0 s |
+| verify, iPhone without JIT: TS / WASM | 97 / 19 ms | 31 / 9 ms |
+
+The 128s sizes are computed from the measured 256s events: the `rootsig` value shrinks by
+29,248 base64 characters and each root public key by 44. 128s makes a key-state 3.3× smaller
+but signs only 1.5–2.2× faster, and keygen costs the same. So the choice trades security margin
+for bandwidth, not for signing time.
 
 ## Cold start: 1,000 authors
 

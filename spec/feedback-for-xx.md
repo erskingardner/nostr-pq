@@ -174,10 +174,39 @@ verification path. The wire spec forbids it.
 
 ## Deployment
 
+### F-022 (M) · Root signature: correct the timings, and say what the size costs
+*XX: "Used only a few times a year, so ~0.5–1.2 s native sign (~1.5–2 ms verify) and ~40 KB
+signature are negligible."*
+Measured (`bench/RESULTS.md`, RustCrypto `slh-dsa` 0.2.0 and noble 0.8.0): SLH-DSA-SHA2-256s
+signs in 141 ms natively (M4 Max) and 0.5–0.7 s in a desktop browser, and verifies in 0.2 ms
+natively and 0.75–1.05 ms in the browser. The timings are better than XX says. The size is the
+part that isn't negligible. `rootsig` is 94% of every key-state, so:
+- a client meeting 1,000 new authors fetches 42 MB of key-states;
+- on a default strfry (64 KiB), a key-state has room for only 13 ML-DSA-44 hot keys.
+
+For comparison, SLH-DSA-SHA2-128s (NIST Category 1, against Category 5 for 256s), measured the
+same way:
+
+| | 256s | 128s |
+| --- | ---: | ---: |
+| Signature | 29,792 B (39.7 KB base64) | 7,856 B (10.5 KB base64) |
+| Base key-state (computed) | 42.2 KB | 12.9 KB |
+| ML-DSA-44 hot keys on default strfry | 13 | 29 |
+| Sign, native / browser WASM | 141 ms / 537 ms | 81 ms / 347 ms |
+| Verify, native / browser WASM | 0.20 ms / 0.75 ms | 0.08 ms / 0.35 ms |
+
+128s cuts the size by 3.3× but signs only 1.5–2.2× faster, so it trades security margin for
+bandwidth, not speed. The root is long-lived and rarely used, which argues for the margin.
+**Suggest:** replace the timing claim with measured figures. Then either keep 256s with its
+reason stated (Category 5 to match the 256-bit seed, over a 3× smaller state), or consider
+128s. This is the author's call; the wire spec keeps 256s. The size math on the same page is
+also slightly off: a Schnorr hot key adds 97 bytes, not ~150, so 30 Schnorr devices come to
+45.0 KB rather than 46.5 KB.
+
 ### F-002 (H) · Relay size assumptions are off for strfry's defaults
 *XX: "~2.5% of a 2 MiB relay event limit"; "targeting ≥ 2 MiB relay event limits across the network"; "30 devices ≈ 96 KB" for `ml-dsa-44`.*
 strfry's default `events.maxEventSize` is 65,536 bytes (`golpe.yaml`, `strfry.conf`, commit
-`4cd3cf6`); wok's is 1 MiB. On a default strfry, a key-state fits about 12 `ml-dsa-44` hot keys.
+`4cd3cf6`); wok's is 1 MiB. On a default strfry, a key-state fits 13 `ml-dsa-44` hot keys (measured, `bench/RESULTS.md`).
 With receipts as XX describes them, any state past epoch 0 (two SLH-DSA-256s signatures,
 ~80 KB) would be rejected; the hash chain (F-001, F-003) avoids that.
 strfry's `maxTagValSize = 1024` applies only to single-letter tag names, so the

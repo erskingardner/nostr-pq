@@ -28,6 +28,14 @@ unsafe extern "Rust" fn __getrandom_v03_custom(dest: *mut u8, len: usize) -> Res
     Ok(())
 }
 
+type Slh128 = slh_dsa::SigningKey<slh_dsa::Sha2_128s>;
+const SLH_CTX: &[u8] = b"nostr-pq bench";
+
+/// SLH-DSA-SHA2-128s from 48 bytes of seed (FIPS 205 slh_keygen_internal, n = 16).
+fn slh128_key(b: u8) -> Slh128 {
+    Slh128::slh_keygen_internal(&[b; 16], &[b; 16], &[b; 16])
+}
+
 struct Fixture {
     msg: Vec<u8>,
     root: RootKey,
@@ -38,6 +46,8 @@ struct Fixture {
     ml_sig: Vec<u8>,
     schnorr_pk: [u8; 32],
     schnorr_sig: [u8; 64],
+    s128: Slh128,
+    s128_sig: slh_dsa::Signature<slh_dsa::Sha2_128s>,
     state: Option<Event>,
     note: Option<Event>,
     tracker: Tracker,
@@ -73,6 +83,7 @@ pub extern "C" fn setup() {
     let root = root_key(&seed, 0);
     let ml = MlDsaKey::from_xi(&seed);
     let kp = schnorr_keypair(&seed).unwrap();
+    let s128 = slh128_key(7);
     let fx = Fixture {
         schnorr_pk: nostr_pq::crypto::xonly(&kp),
         schnorr_sig: nostr_pq::crypto::schnorr_sign(&kp, &[1; 32], Randomness::Deterministic),
@@ -80,6 +91,8 @@ pub extern "C" fn setup() {
         root_sig: root.sign(&msg, Randomness::Deterministic),
         ml_pk: ml.public(),
         ml_sig: ml.sign(&msg, Randomness::Deterministic),
+        s128_sig: s128.try_sign_with_context(&msg, SLH_CTX, None).unwrap(),
+        s128,
         root,
         ml,
         msg,
@@ -102,6 +115,21 @@ pub extern "C" fn slh_sign() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn slh_verify() -> i32 {
     with(|f| slh_dsa_verify(&f.root_pk, &f.msg, &f.root_sig)) as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn slh128_keygen() -> i32 {
+    std::hint::black_box(slh128_key(9));
+    1
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn slh128_sign() -> i32 {
+    let rnd = [5u8; 16]; // hedged: the cost is the same for any opt_rand
+    with(|f| f.s128.try_sign_with_context(&f.msg, SLH_CTX, Some(&rnd)).is_ok()) as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn slh128_verify() -> i32 {
+    use slh_dsa::signature::Keypair;
+    with(|f| f.s128.verifying_key().try_verify_with_context(&f.msg, SLH_CTX, &f.s128_sig).is_ok()) as i32
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_keygen() -> i32 {

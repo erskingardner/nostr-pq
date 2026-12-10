@@ -344,6 +344,7 @@ dependencies = [
  "nostr-pq",
  "secp256k1",
  "serde_json",
+ "slh-dsa",
 ]
 
 [[package]]
