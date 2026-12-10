@@ -86,7 +86,9 @@ re-publishing epoch-0 states with fresh `created_at` into the home slot on legac
 win NIP-01 replacement over the owner's epoch-1 state, so a fresh client reading only that slot
 sees epoch 0. Upgraded relays (monotonic `(root_epoch, seq)`), mirrors, `ks` and client caches
 mitigate this; "supersedes" holds only for verifiers that see epoch 1.
-**Suggest:** say so, and recommend that the recovery rotation also moves `home` to a fresh key.
+**Suggest (author, 2026-12-10: accepted limitation, keep it short):** soften "supersedes
+everything" to "supersedes it for every verifier that sees the rotated state", and recommend
+that the recovery rotation also moves `home` to a fresh key. No further mitigation.
 
 ## Transcripts and encoding
 
@@ -131,7 +133,8 @@ by its outer signature (otherwise stripping `pqsig` downgrades it).
 ### F-010 (M) · `exp` bound and timestamps need a reference time
 *XX: "MUST be ≤ 12 months from authorization".*
 The only root-signed authorization time is the key-state's `created_at`.
-**Suggest:** "`exp − created_at` ≤ 366 days". Also require `retired_at` / `revoked_at` ≤ `created_at`.
+**Suggest (author agreed 2026-12-10):** "`exp − created_at` ≤ 366 days". Also require
+`retired_at` / `revoked_at` ≤ `created_at`.
 
 ### F-012 (M) · History rule: say when anchors are needed, and separate invalid from unverified
 *XX History Verification Rule mentions only classical keys.*
@@ -173,6 +176,9 @@ With receipts as XX describes them, any state past epoch 0 (two SLH-DSA-256s sig
 ~80 KB) would be rejected; the hash chain (F-001, F-003) avoids that.
 strfry's `maxTagValSize = 1024` applies only to single-letter tag names, so the
 multi-letter `rootsig` tag is fine.
-**Suggest:** quote real defaults (see `bench/RESULTS.md` once M5 lands); note that key or
-signature payloads must never go in single-letter tags; drop the "2 MiB" framing or call it a
-requirement on upgraded relays.
+**Suggest (author agreed 2026-12-10):** state a normative floor: relays supporting this NIP
+MUST accept events of at least 1 MiB (and WebSocket messages large enough to carry them).
+Replace the "2 MiB" framing with that, quote real defaults (strfry 64 KiB, so operators must
+raise it; wok 1 MiB; see `bench/RESULTS.md` once M5 lands), and note that key or signature
+payloads must never go in single-letter tags. A maximal key-state (512 ML-DSA-44 hot keys) is
+about 960 KB, under the floor.

@@ -36,6 +36,7 @@ version, and the vectors in `vectors/` are regenerated in the same commit.
 | `MAX_CLASSICAL_EXP` | `31622400` (366 days) | Upper bound on `exp − created_at` for an active classical hot key. |
 | `MAX_HOT_KEYS` | `512` | Upper bound on `hot` tags in one key-state. |
 | `MAX_INT` | `9007199254740991` (2⁵³ − 1) | Upper bound on every decimal integer in this spec. |
+| `MIN_RELAY_EVENT_SIZE` | `1048576` (1 MiB) | Smallest event size limit a relay supporting this spec may enforce (§11). |
 | `p` | `0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f` | secp256k1 field prime. |
 | `n` | `0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141` | secp256k1 group order. |
 
@@ -625,8 +626,15 @@ Daily events (attributed per §10.1):
 - R8. `need_state`: accept (default), or reject under a `require_known_state` policy option.
 - R9. `not_pq`: legacy behavior.
 
-Relays SHOULD advertise a NIP-11 `max_message_length` and event size limit large enough for
-key-states (§13).
+Size floor (applies to every relay that claims support for this spec, upgraded or not):
+
+- R10. A relay MUST accept events of at least `MIN_RELAY_EVENT_SIZE` bytes of serialized JSON,
+  and WebSocket messages large enough to carry an `EVENT` message with such an event. It
+  SHOULD advertise its limits in NIP-11 (`max_message_length`, `max_event_tags`).
+
+A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOCH`) is about
+960 KB, so it fits under the floor. Relays with smaller limits still work for typical accounts
+(§13), but this spec makes no promise about them.
 
 ## 12. Producer procedures (informative)
 
@@ -663,9 +671,10 @@ Relay defaults, read from source (2026-12-10):
 | strfry (`4cd3cf6`) | 65,536 B normalized JSON (`events.maxEventSize`); WebSocket payload 131,072 | 1,024 B, **single-letter tag names only** (`src/events.cpp:37`) |
 | wok (`43129c3`) | 1 MiB (`DEFAULT_MAX_EVENT_SIZE`); WebSocket payload 2 MiB | 1,024 B, single-letter tag names only |
 
-Consequences: every tag in this spec that holds a key or signature has a multi-letter name. On
-default strfry a key-state fits at any epoch, with up to about 200 Schnorr or about 12
-ML-DSA-44 hot keys.
+Consequences: every tag in this spec that holds a key or signature has a multi-letter name.
+strfry's default is below `MIN_RELAY_EVENT_SIZE` (R10), so operators raise
+`events.maxEventSize`; the local test setup runs strfry at 1 MiB. On an unchanged strfry a
+key-state still fits at any epoch with up to about 200 Schnorr or about 12 ML-DSA-44 hot keys.
 
 ## 14. Open issues
 
@@ -676,12 +685,10 @@ ML-DSA-44 hot keys.
 3. **Replaceable events under option (b).** How upgraded clients merge `kind: 0`, `3`, `10002`
    and similar events published by several device keys of one identity (proposed: latest
    `created_at` among `valid` events attributed to the identity). Not pinned yet.
-4. **Home-slot squatting.** A thief holding both the home key and the current root (one signer
-   app) can keep replacing the home copy on legacy relays with states carrying fresh
-   `created_at`. The owner's remedy is rotation plus a new home (§12), but daily events and states
-   published before the move still point at the old home. Upgraded relays (R2/R3), mirrors, `ks`
-   and client caches mitigate this; a fresh client reading only legacy relays may be confused
-   until it sees the higher epoch.
+4. **Home-slot squatting (accepted limitation).** A thief holding both the home key and the
+   current root (one signer app) can keep replacing the home copy on legacy relays. The owner
+   recovers by rotating and moving home (§12); the rotation wins for every verifier that sees it.
+   Not mitigated further.
 5. **OpenTimestamps profile, sunset date, default `exp`, NIP-19 prefixes, NIP-49 v2:** deferred.
 6. **Strict tags** (D-008) mean any key-state extension needs a new `VERSION_TAG`.
 7. **`kem` index.** Restoring historical KEM keys requires trying `kem/0 … kem/k`; the state
@@ -693,5 +700,6 @@ ML-DSA-44 hot keys.
   `genesis_root` and `rotation` tags replaced by `past_root`); `home` tag, and daily `pq_id` tag
   gains the home pointer; `Host_k` derivation; a fork taints its epoch until rotation; history
   rule requires anchors only for revoked keys and post-sunset classical keys; chain-conflict
-  check removed; signer-state rule; `alt` explicitly rejected. v0.1 was never implemented.
+  check removed; signer-state rule; `alt` explicitly rejected; 1 MiB relay size floor (R10).
+  v0.1 was never implemented.
 - **v0.1** (2026-12-10): first draft.

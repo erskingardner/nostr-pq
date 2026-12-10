@@ -236,6 +236,13 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Alternatives:** allow one NIP-31 `alt` tag as an exception to strict tags.
 - **Why:** strict means strict (author, 2026-12-10). One exception invites more.
 
+### D-034 · Relays supporting this spec accept events of at least 1 MiB
+- **Picked:** `MIN_RELAY_EVENT_SIZE = 1048576`, normative for relays claiming support (wire R10).
+- **Alternatives:** design to strfry's 64 KiB default; XX's "≥ 2 MiB" target.
+- **Why:** author's call (2026-12-10). 1 MiB covers the largest key-state the limits allow
+  (~960 KB) with no special cases, and wok already defaults to it. strfry operators change one
+  config value. The design still fits typical accounts under 64 KiB.
+
 ## 2. Implementation disagreements (M3)
 
 *None yet. Each entry: what differed, whether it was a spec gap or a bug, the fix, and the
