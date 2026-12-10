@@ -140,6 +140,9 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Why:** in Phases 1–2 every event needs a valid secp256k1 outer signature for legacy relays,
   even when the account has `hot_min` and no active classical keys. Falling back to the Schnorr
   path after a bad `pqsig` would let a `pqsig`-stripping attacker downgrade the event.
+- **Carrier choice (author, 2026-12-10):** any key is allowed; devices SHOULD reuse their former
+  Schnorr hot key so legacy followers see no change (alternatives: a fresh key per device, which
+  looks like a new account; the home key, which would put it on every device). No byte impact.
 
 ### D-018 · `key_id = H("nostr-pq-v1/key-id", alg, pk)[0:8]`, not per-identity
 - **Alternatives:** include `pq_id` in the hash.

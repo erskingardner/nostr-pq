@@ -601,6 +601,18 @@ The attested digest is NIP-03 v2 (`SHA-256("nostr-ots-v2" ‖ id ‖ sig)`, PR #
 formats and block-time rules are out of scope; implementations take the oracle as an
 interface, and vectors supply a fake (a table of event `id` → anchor time).
 
+### 10.4 Carrier keys
+
+Every Phases 1–2 event needs a valid NIP-01 outer signature, even when it is authorized by
+`pqsig`. The outer key of a `pqsig` event is a **carrier**: any secp256k1 key the device
+holds. It has no authority, need not appear in the key-state, and may be listed there with
+any status. Verifiers never consult it for authorization (§10.2 step 4).
+
+Devices SHOULD use their own former `schnorr-secp256k1` hot key (now `retired` or `revoked`)
+as the carrier, so legacy clients keep showing their events under the npub followers already
+know. A device with no former key uses a fresh random key. Devices SHOULD NOT use the home key
+as a carrier, because that puts the home key on every device.
+
 ## 11. Relay policy (optional, for upgraded relays)
 
 An upgraded relay runs the same verifier, with its own clock as `now`, and keeps a per-`pq_id`
@@ -653,6 +665,10 @@ A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOC
   with `R_{e+1}`. If the signer was compromised, also move `home` to a fresh key (e.g. the next
   `Host_k`) and revoke every hot key the signer held. A thief holding `R_e` can't do any of
   this, because they lack `R_{e+1}`.
+- **Moving to PQ-only (`hot_min`):** authorize an `ml-dsa-44` hot key on each device, then
+  publish a state with `hot_min` in which every classical key is `retired` (or `revoked`, if
+  the owner doubts secp256k1, §10.2). Each device keeps signing the outer `sig` with its old
+  Schnorr key as carrier (§10.4) and adds `pq_id` and `pqsig` tags.
 - **Restore after losing every device:** re-derive everything from the seed; fetch the latest
   state (for the epoch, `seq` and revoked list); revoke the lost devices' keys and authorize new
   ones. If the latest state truly can't be found, rotate to the next standby: a higher epoch

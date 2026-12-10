@@ -126,9 +126,12 @@ unpaired surrogates are invalid.
 
 ### F-006 (M) · Phase 1–2 PQ-signing devices still need a secp256k1 carrier key
 *XX: "`ml-dsa-44` events carry `pqsig` … in addition to the normal outer `sig`"; `hot_min` forbids active classical keys.*
-After `hot_min`, the outer `sig` comes from a secp256k1 key that has no authority and is not a
-hot key. XX should say that, and that a bad `pqsig` must never fall back to judging the event
-by its outer signature (otherwise stripping `pqsig` downgrades it).
+After `hot_min`, the outer `sig` comes from a secp256k1 key that has no authority and is not an
+active hot key. XX should say that, and that a bad `pqsig` must never fall back to judging the
+event by its outer signature (otherwise a forger of secp256k1 downgrades the event).
+**Suggest (author agreed 2026-12-10):** call it a carrier key, and recommend each device keep
+using its former Schnorr hot key as carrier, so legacy clients see no change of npub. Not the
+home key.
 
 ### F-010 (M) · `exp` bound and timestamps need a reference time
 *XX: "MUST be ≤ 12 months from authorization".*
