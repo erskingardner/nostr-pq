@@ -19,4 +19,7 @@ format on the live network.
 | `rust/` | reference implementation and vector generator (`cargo run --release --bin gen-vectors`) |
 | `ts/` | independent second implementation (M3) |
 | `check-vectors.sh` | one script: KATs, vectors up to date, every implementation reproduces them |
-| `relay/`, `bench/` | relay policy plugin, measurements |
+| `rust/src/bin/pq.rs` | `pq`, a CLI signer: genesis with an offline backup, devices, authorize / renew / retire / revoke, rotation, notes, verification |
+| `relay/` | `pq-policy` write-policy plugin for strfry (Docker) and wok, with configs |
+| `demo/run.sh` | local demo and integration test: an identity's life on a relay running the plugin |
+| `bench/` | measurements (M5) |

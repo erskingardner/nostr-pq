@@ -1,0 +1,79 @@
+# Relay policy plugin
+
+`pq-policy` (`rust/src/bin/pq-policy.rs`) applies the relay rules of wire §11 (R1–R9) as a
+write-policy plugin. strfry and wok speak the same plugin protocol: one JSON request per line
+on stdin, one verdict per line on stdout, one request at a time from the relay's single writer
+thread. So one binary serves both.
+
+```text
+pq-policy [--state FILE] [--kind N] [--require-known-state] [--sunset ALG=UNIX_TIME]...
+```
+
+| Input | Verdict | Message |
+| --- | --- | --- |
+| key-state fails §9.1 | reject (R1) | `invalid: pq key-state: <code>` |
+| key-state below the current state | reject (R2) | `blocked: pq key-state downgrade` |
+| same `(epoch, seq)`, different digest | reject (R3) | `blocked: pq key-state fork` |
+| newer key-state that drops a revocation | reject (R3) | `blocked: pq key-state drops a revocation` |
+| accepted or duplicate key-state | accept (R4) | |
+| daily event `invalid:*` | reject (R5) | `invalid: pq <code>` |
+| daily event `unverified` | reject (R6) | `blocked: pq unverified` |
+| `valid`, `valid_historical` | accept (R7) | |
+| `need_state` | accept, or reject with `--require-known-state` (R8) | `blocked: pq key-state unknown to this relay` |
+| `not_pq` | accept (R9) | |
+
+- **Clock:** `now` is the request's `receivedAt`, the relay's clock.
+- **No anchors:** the relay has no history oracle (§10.3), so an event by a revoked key, or by a
+  classical key past sunset, is always `unverified` and rejected.
+- **State across restarts:** without `--state`, a restart forgets every identity. With it, the
+  plugin appends each key-state that changed its view (accepted ones, and forks, which taint an
+  epoch) and replays the file on start.
+- **Logs:** one line per key-state and per attributed event, on stderr, which both relays put
+  in their own logs.
+
+The relay still applies its own checks before and after the plugin. A copy it already stores is
+answered as a duplicate without asking the plugin, and NIP-01 replaceable semantics keep one
+key-state per `(pubkey, kind)`.
+
+## Size floor (R10)
+
+A key-state is about 42 KB, almost all of it the SLH-DSA `rootsig`. With 30 ML-DSA-44 hot keys
+it is roughly 95 KB (estimated; `bench/` will measure), and the largest one the limits allow is about 960 KB. A relay claiming
+support MUST accept events of at least 1 MiB (wire R10).
+
+| Relay | Default max event | Default max WebSocket message | Setting used here |
+| --- | --- | --- | --- |
+| strfry `4cd3cf6` | 65,536 | 131,072 | 1,048,576 and 2,097,152 (`strfry/strfry.conf`) |
+| wok `43129c3` | 1,048,576 | 2,097,152 | defaults |
+
+## wok
+
+```sh
+cargo build --release -p wok-cli            # in the wok checkout
+cat > wok.toml <<EOF
+[relay]
+bind = "127.0.0.1"
+port = 7778
+write_policy_plugin = "/abs/path/to/rust/target/release/pq-policy --state /abs/path/policy.jsonl"
+EOF
+wok relay -c wok.toml
+```
+
+`demo/run.sh` does this for you in a temporary directory.
+
+## strfry (Docker)
+
+`strfry/Dockerfile` builds strfry at the pinned upstream commit, with the plugin as a static
+musl binary. `strfry/strfry.conf` is upstream's file with six changes, listed in its header.
+
+```sh
+docker build -f relay/strfry/Dockerfile -t nostr-pq-strfry .     # from the repo root
+docker run --rm -p 127.0.0.1:7779:7777 nostr-pq-strfry
+RELAY=ws://127.0.0.1:7779 demo/run.sh
+```
+
+The policy state lives in `/app/state` in the container. Mount a volume there to keep it.
+
+**Local relays only.** Kind 10203 collides with a different format (PR #2434) on the live
+network. Bind to `127.0.0.1`, and pass `--kind` to both `pq` and `pq-policy` to try another
+kind.
