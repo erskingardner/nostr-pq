@@ -1,0 +1,70 @@
+{
+  "label": "iphone-16e-safari",
+  "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+  "at": "2026-12-10T20:05:25.197Z",
+  "results": [
+    {
+      "name": "key-state verify (§9.1), 7 hot keys + KEM",
+      "ts_ms": 122,
+      "ts_calls": 12,
+      "wasm_ms": 35,
+      "wasm_calls": 38
+    },
+    {
+      "name": "daily verify (§10.2), pqsig over a carrier",
+      "ts_ms": 11.5,
+      "ts_calls": 106,
+      "wasm_ms": 10.5,
+      "wasm_calls": 108
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s verify",
+      "ts_ms": 95,
+      "ts_calls": 15,
+      "wasm_ms": 19,
+      "wasm_calls": 61
+    },
+    {
+      "name": "ML-DSA-44 verify",
+      "ts_ms": 8,
+      "ts_calls": 152,
+      "wasm_ms": 4.375,
+      "wasm_calls": 296
+    },
+    {
+      "name": "BIP-340 Schnorr verify",
+      "ts_ms": 1.3125,
+      "ts_calls": 864,
+      "wasm_ms": 4.75,
+      "wasm_calls": 280
+    },
+    {
+      "name": "ML-DSA-44 keygen",
+      "ts_ms": 7.75,
+      "ts_calls": 156,
+      "wasm_ms": 4.75,
+      "wasm_calls": 216
+    },
+    {
+      "name": "ML-DSA-44 sign (hedged)",
+      "ts_ms": 20,
+      "ts_calls": 58,
+      "wasm_ms": 13,
+      "wasm_calls": 65
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s keygen",
+      "ts_ms": 4900,
+      "ts_calls": 3,
+      "wasm_ms": 1272,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s sign (hedged)",
+      "ts_ms": 73516,
+      "ts_calls": 3,
+      "wasm_ms": 15812,
+      "wasm_calls": 3
+    }
+  ]
+}

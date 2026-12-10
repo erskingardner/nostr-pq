@@ -1,0 +1,18 @@
+[package]
+name = "nostr-pq-wasm-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The Rust reference as a WebAssembly module, for browser timings (bench/web)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nostr-pq = { path = "../../rust" }
+# The custom backend: randomness comes from the page's crypto.getRandomValues (src/lib.rs).
+getrandom = { version = "=0.3.4", features = [] }
+
+[profile.release]
+opt-level = 3
+lto = true

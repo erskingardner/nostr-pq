@@ -22,4 +22,4 @@ format on the live network.
 | `rust/src/bin/naq.rs` | `naq`, a CLI signer (named for nak): genesis with an offline backup, devices, authorize / renew / retire / revoke, rotation, notes, verification |
 | `relay/` | `pq-policy` write-policy plugin for strfry (Docker) and wok, with configs |
 | `demo/run.sh` | local demo and integration test: an identity's life on a relay running the plugin |
-| `bench/` | measurements (M5) |
+| `bench/` | measurements (M5): sizes, native / WASM / browser / phone timings, 1,000-author cold start, relay limits; results in `bench/RESULTS.md` |

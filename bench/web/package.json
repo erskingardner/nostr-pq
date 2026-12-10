@@ -1,0 +1,13 @@
+{
+  "name": "nostr-pq-web-bench",
+  "private": true,
+  "type": "module",
+  "description": "Browser timings: the TypeScript implementation (noble) and the Rust reference (WASM)",
+  "scripts": {
+    "build": "cd ../wasm && cargo build --release && cd ../web && mkdir -p dist && cp ../wasm/target/wasm32-unknown-unknown/release/nostr_pq_wasm_bench.wasm dist/ && NODE_PATH=../../ts/node_modules esbuild entry.ts --bundle --format=esm --target=es2022 --outfile=dist/ts.js",
+    "serve": "node serve.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

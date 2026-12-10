@@ -757,11 +757,12 @@ A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOC
   ones. If the latest state truly can't be found, rotate to the next standby: a higher epoch
   wins without knowing the old `seq`.
 
-## 13. Sizes (to be replaced by measured numbers in `bench/RESULTS.md`)
+## 13. Sizes (measured; details and timings in `bench/RESULTS.md`)
 
-Base key-state (one Schnorr hot key, X-Wing): about 42 KB, almost all `rootsig`. Each rotation
-adds about 125 bytes. Each Schnorr hot entry adds about 95 bytes; each ML-DSA-44 hot entry
-about 1.8 KB.
+Base key-state (one Schnorr hot key, X-Wing): 42,235 bytes, of which `rootsig` is 39,739. Each
+rotation adds 125 bytes, each Schnorr hot entry 97, each ML-DSA-44 hot entry 1,784. The
+largest state the limits allow (512 ML-DSA-44 keys at epoch 16) is 957,547 bytes. A daily note
+grows by 143 bytes with a `pq_id` tag and by a further 3,260 with an ML-DSA-44 `pqsig`.
 
 Relay defaults, read from source (2026-12-10):
 
@@ -769,11 +770,13 @@ Relay defaults, read from source (2026-12-10):
 | --- | --- | --- |
 | strfry (`4cd3cf6`) | 65,536 B normalized JSON (`events.maxEventSize`); WebSocket payload 131,072 | 1,024 B, **single-letter tag names only** (`src/events.cpp:37`) |
 | wok (`43129c3`) | 1 MiB (`DEFAULT_MAX_EVENT_SIZE`); WebSocket payload 2 MiB | 1,024 B, single-letter tag names only |
+| nostr-rs-relay (`6324877`) | 262,144 B, whole `EVENT` message (`limits.max_event_bytes`) | none |
+| khatru (`9f99b98`) | none of its own; WebSocket message 512,000 B | none by default |
 
 Consequences: every tag in this spec that holds a key or signature has a multi-letter name.
 strfry's default is below `MIN_RELAY_EVENT_SIZE` (R10), so operators raise
 `events.maxEventSize`; the local test setup runs strfry at 1 MiB. On an unchanged strfry a
-key-state still fits at any epoch with up to about 200 Schnorr or about 12 ML-DSA-44 hot keys.
+key-state still fits at any epoch with up to about 200 Schnorr or 13 ML-DSA-44 hot keys.
 
 ## 14. Open issues
 

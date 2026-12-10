@@ -1,0 +1,70 @@
+{
+  "label": "mac-chrome-headless",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "at": "2026-12-10T17:36:48.465Z",
+  "results": [
+    {
+      "name": "SLH-DSA-SHA2-256s keygen",
+      "ts_ms": 44.700000286102295,
+      "ts_calls": 3,
+      "wasm_ms": 42.69999980926514,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s sign (hedged)",
+      "ts_ms": 735.6000003814697,
+      "ts_calls": 3,
+      "wasm_ms": 537.1000003814697,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s verify",
+      "ts_ms": 1.0593750029802322,
+      "ts_calls": 1280,
+      "wasm_ms": 0.7468750029802322,
+      "wasm_calls": 1696
+    },
+    {
+      "name": "ML-DSA-44 keygen",
+      "ts_ms": 0.09765625,
+      "ts_calls": 13056,
+      "wasm_ms": 0.12929687462747097,
+      "wasm_calls": 10240
+    },
+    {
+      "name": "ML-DSA-44 sign (hedged)",
+      "ts_ms": 0.24062500149011612,
+      "ts_calls": 5504,
+      "wasm_ms": 0.4781249985098839,
+      "wasm_calls": 2752
+    },
+    {
+      "name": "ML-DSA-44 verify",
+      "ts_ms": 0.09531250037252903,
+      "ts_calls": 13312,
+      "wasm_ms": 0.11484375037252903,
+      "wasm_calls": 11520
+    },
+    {
+      "name": "BIP-340 Schnorr verify",
+      "ts_ms": 0.19062500074505806,
+      "ts_calls": 6656,
+      "wasm_ms": 0.11015624925494194,
+      "wasm_calls": 11776
+    },
+    {
+      "name": "key-state verify (§9.1), 7 hot keys + KEM",
+      "ts_ms": 2.900000035762787,
+      "ts_calls": 440,
+      "wasm_ms": 1.1437499970197678,
+      "wasm_calls": 1184
+    },
+    {
+      "name": "daily verify (§10.2), pqsig over a carrier",
+      "ts_ms": 0.45000000298023224,
+      "ts_calls": 2880,
+      "wasm_ms": 0.26640624925494194,
+      "wasm_calls": 4992
+    }
+  ]
+}
