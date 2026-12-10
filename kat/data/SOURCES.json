@@ -1,0 +1,43 @@
+{
+  "note": "Subsets of upstream known-answer tests, produced by kat/extract.py (offcurve.json by kat/offcurve_cases.py). Do not hand-edit.",
+  "sources": {
+    "slh-dsa-sha2-256s.json": {
+      "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/SLH-DSA-{keyGen,sigGen,sigVer}-FIPS205/internalProjection.json",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "subset": "parameterSet SLH-DSA-SHA2-256s; sigGen/sigVer restricted to signatureInterface=external, preHash=pure (FIPS 205 slh_sign with context)"
+    },
+    "ml-dsa-44.json": {
+      "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/ML-DSA-{keyGen,sigGen,sigVer}-FIPS204/internalProjection.json",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "subset": "parameterSet ML-DSA-44; sigGen/sigVer restricted to signatureInterface=external, preHash=pure, externalMu=false"
+    },
+    "ml-kem-768.json": {
+      "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/ML-KEM-{keyGen,encapDecap}-FIPS203/internalProjection.json",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "subset": "parameterSet ML-KEM-768; encapsulation and decapsulation functions"
+    },
+    "x-wing.json": {
+      "upstream": "https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.txt Appendix C",
+      "sha256_of_upstream_file": "1353f61f0d706199d86b6802eab83cabbb5195b2d99fb35bca20f5e4f83db786"
+    },
+    "bip340.json": {
+      "upstream": "https://github.com/bitcoin/bips/blob/master/bip-0340/test-vectors.csv",
+      "commit": "200f9b26fe0a2f235a2af8b30c4be9f12f6bc9cb",
+      "sha256_of_upstream_file": "34c9d1d9c3a88d524bc80778540dc43f8306ec249a7485293063c376db851c2d"
+    },
+    "bip39.json": {
+      "upstream": "https://github.com/trezor/python-mnemonic/blob/master/vectors.json (english)",
+      "commit": "b57a5ad77a981e743f4167ab2f7927a55c1e82a8",
+      "sha256_of_upstream_file": "fa3b937b7cff9c9b8ecd3aa011faeb8d6dd67993174b72326e83f4de8fdb30f8"
+    },
+    "hkdf-sha512.json": {
+      "upstream": "https://github.com/C2SP/wycheproof/blob/main/testvectors_v1/hkdf_sha512_test.json",
+      "commit": "e0df04e0c033f2d25c5051dd06230336c7822358",
+      "sha256_of_upstream_file": "bb9a21f4e86041caf5d7792b030349f8ff289087f195b2fbc0fc0afc39deca6f"
+    },
+    "offcurve.json": {
+      "upstream": "generated locally by kat/offcurve_cases.py: Euler-criterion evaluation of x^3+7 mod p, no EC library",
+      "subset": "9 edge values (0, 1, 2, 7, p-2, p-1, p, p+1, 2^256-1) plus 200 SHA-256 outputs"
+    }
+  }
+}

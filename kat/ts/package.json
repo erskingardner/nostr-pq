@@ -1,0 +1,13 @@
+{
+  "name": "kat-ts",
+  "private": true,
+  "type": "module",
+  "description": "Known-answer tests for the third-party primitives the TypeScript implementation composes",
+  "scripts": { "kat": "node kat.mjs" },
+  "dependencies": {
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.8.0",
+    "@scure/bip39": "2.5.0"
+  }
+}
