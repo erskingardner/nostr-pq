@@ -1,8 +1,9 @@
-// §9.2 Stateful acceptance of key-states (current state, forks/taint, revocations, home_seen).
+// §9.2 Stateful acceptance of key-states (current state, forks/taint, revocations, home_seen,
+// home copies).
 // §10 daily-event verification is in daily.ts and exposed here as `verifyDaily`.
 import { type Config } from './constants.ts';
 import { bytesEqual, toHex } from './encoding.ts';
-import { SCHNORR } from './algs.ts';
+import { REQUIRED_HOT_ALGS, SCHNORR } from './algs.ts';
 import { validateKeyState, type KeyState, type KeyStateCode } from './keystate.ts';
 import { verifyDaily, type AnchoredBefore, type DailyResult } from './daily.ts';
 
@@ -17,6 +18,11 @@ export interface IdentityRecord {
   taintedEpoch: number | null;
   /** States that conflicted with `current` at the same (root_epoch, seq), kept as evidence. */
   forkEvidence: KeyState[];
+  /**
+   * Every §9.1-valid copy of any state of this identity published under the home key it names
+   * (`pubkey == home`), whatever S2–S5 decided, by event id. Used by rule 2 after the sunset.
+   */
+  homeCopies: Map<string, KeyState>;
 }
 
 /** Lexicographic (root_epoch, seq) comparison. */
@@ -33,6 +39,7 @@ export class Verifier {
   readonly records = new Map<string, IdentityRecord>();
 
   constructor(config: Config) {
+    for (const alg of REQUIRED_HOT_ALGS) if (!config.hotAlgs.includes(alg)) throw new Error(`hotAlgs must include ${alg}`);
     this.config = config;
   }
 
@@ -44,9 +51,11 @@ export class Verifier {
     const id = toHex(S.pqId);
     const rec = this.records.get(id);
     if (!rec) { // S2
-      this.records.set(id, { current: S, homeSeen: isHomeCopy(S), taintedEpoch: null, forkEvidence: [] });
+      const homeCopies = new Map(isHomeCopy(S) ? [[S.event.id, S]] : []);
+      this.records.set(id, { current: S, homeSeen: isHomeCopy(S), taintedEpoch: null, forkEvidence: [], homeCopies });
       return 'accepted';
     }
+    if (isHomeCopy(S)) rec.homeCopies.set(S.event.id, S); // kept whatever S3–S5 decide
     const C = rec.current;
     const cmp = compareVersion(S, C);
     if (cmp < 0) return 'ignored_downgrade'; // S3
@@ -78,11 +87,16 @@ export class Verifier {
   /**
    * §10.1 attribution rule 2 for an event with no `pq_id` and no `pqsig` tag: identities whose
    * current state names `pubkey` as `home`, lists it as a Schnorr hot entry (any status), and
-   * has been seen published under that home (`homeSeen`). The smallest pq_id wins.
+   * has been seen published under that home (`homeSeen`). After the classical sunset, a kept
+   * home copy under `pubkey` must also be anchored strictly before the sunset. The smallest
+   * pq_id among identities meeting every condition wins.
    */
-  attributeUntagged(pubkeyHex: string): string | null {
+  attributeUntagged(pubkeyHex: string, now: number, anchoredBefore: AnchoredBefore): string | null {
+    const sunset = this.config.sunset[SCHNORR];
+    const afterSunset = sunset !== undefined && now >= sunset;
     const ids = [...this.records.entries()]
       .filter(([, r]) => r.homeSeen && toHex(r.current.home) === pubkeyHex && r.current.hot.some((h) => h.alg === SCHNORR && toHex(h.pk) === pubkeyHex))
+      .filter(([, r]) => !afterSunset || [...r.homeCopies.values()].some((c) => c.event.pubkey === pubkeyHex && anchoredBefore(c.event, sunset)))
       .map(([id]) => id)
       .sort(); // equal-length lowercase hex: string order is byte order
     return ids[0] ?? null;

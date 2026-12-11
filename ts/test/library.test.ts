@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bytesEqual, defaultConfig, deriveIdentity, freshPqSeed, generateHotKey, hotEntry, MLDSA44, nextHostKey, pqIdTag, rootChainAt,
-  SCHNORR, signDaily, signKeyState, toHex, validateKeyState, Verifier,
+  MLDSA87, SCHNORR, signDaily, signKeyState, toHex, validateKeyState, Verifier,
 } from '../src/index.ts';
 
 describe('hedged signing round-trips (production mode)', () => {
@@ -13,10 +13,11 @@ describe('hedged signing round-trips (production mode)', () => {
   const home = nextHostKey(pqSeed, 0);
   const device = generateHotKey(SCHNORR);
   const pq = generateHotKey(MLDSA44);
+  const pq87 = generateHotKey(MLDSA87); // optional algorithm (§2)
   const { rootSk, ...chain } = rootChainAt(id, 0);
   const body = {
     ...chain, seq: 0, home: home.pubkey, kem: null, hotMin: null,
-    hot: [hotEntry(SCHNORR, device.pk, 'active', 1_800_000_000 + 86400), hotEntry(MLDSA44, pq.pk, 'active')],
+    hot: [hotEntry(SCHNORR, device.pk, 'active', 1_800_000_000 + 86400), hotEntry(MLDSA44, pq.pk, 'active'), hotEntry(MLDSA87, pq87.pk, 'active')],
   };
   const config = { ...defaultConfig(), kindKeyState: 30999 }; // the kind is configuration, not a constant
   const sign = () => signKeyState({ body, createdAt: 1_800_000_000, rootSk, hostSecret: home.secret, kindKeyState: config.kindKeyState });
@@ -45,6 +46,18 @@ describe('hedged signing round-trips (production mode)', () => {
     const r = v.verifyDaily(pqEvent, 1_800_000_200);
     assert.equal(r.outcome, 'valid');
     assert.equal(r.pqId, toHex(id.pqId));
+  });
+
+  it('an optional-algorithm pqsig is valid, or unsupported where not implemented', () => {
+    const state = sign();
+    const ev = signDaily({ createdAt: 1_800_000_100, kind: 1, tags: [pqIdTag(id.pqId, home.pubkey)], content: 'hi', carrierSecret: generateHotKey(SCHNORR).secret, pq: pq87 });
+    const full = new Verifier(config);
+    full.offerKeyState(state);
+    assert.equal(full.verifyDaily(ev, 1_800_000_200).outcome, 'valid');
+    const minimal = new Verifier({ ...config, hotAlgs: [SCHNORR, MLDSA44] });
+    assert.equal(minimal.offerKeyState(state), 'accepted'); // key-state validity never depends on hotAlgs
+    assert.equal(minimal.verifyDaily(ev, 1_800_000_200).outcome, 'unsupported');
+    assert.throws(() => new Verifier({ ...config, hotAlgs: [SCHNORR] }), /ml-dsa-44/);
   });
 });
 

@@ -12,8 +12,8 @@ export const VECTORS_DIR = new URL('../../vectors/', import.meta.url);
 export const loadVectors = (name: string): any => JSON.parse(readFileSync(new URL(name, VECTORS_DIR), 'utf8'));
 export const vectorFiles = (): string[] => readdirSync(VECTORS_DIR).filter((f) => f.endsWith('.json')).sort();
 
-export const toConfig = (c: { kind_key_state: number; sunset: Record<string, number> }): Config =>
-  ({ kindKeyState: c.kind_key_state, sunset: { ...c.sunset } });
+export const toConfig = (c: { kind_key_state: number; sunset: Record<string, number>; hot_algs: string[] }): Config =>
+  ({ kindKeyState: c.kind_key_state, sunset: { ...c.sunset }, hotAlgs: [...c.hot_algs] });
 
 /** The event under test: raw text when the case has `event_json`, else the parsed object. */
 export const caseEvent = (c: { event?: unknown; event_json?: string }): unknown => c.event_json ?? c.event;

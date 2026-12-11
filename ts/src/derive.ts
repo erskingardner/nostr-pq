@@ -7,7 +7,7 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { HKDF_SALT, LABEL } from './constants.ts';
 import { enc, H, u64be } from './framing.ts';
 import {
-  isValidSecretKey, mlDsaKeygen, MLDSA44, SCHNORR, schnorrPublicKey, SLH, slhKeygen, XWING, xwingPublicKey,
+  isMlDsa, isValidSecretKey, mlDsaKeygen, SCHNORR, schnorrPublicKey, SLH, slhKeygen, XWING, xwingPublicKey,
   type SlhKey,
 } from './algs.ts';
 
@@ -85,11 +85,11 @@ export interface HotKey { alg: string; secret: Uint8Array; pk: Uint8Array; sk: U
 
 /**
  * A hot key from its stored secret: a secp256k1 secret key for Schnorr, or the 32-byte ξ for
- * ML-DSA-44. `sk` is what the signing primitive takes.
+ * ML-DSA-44/65/87. `sk` is what the signing primitive takes.
  */
 export function hotKeyFromSecret(alg: string, secret: Uint8Array): HotKey {
   if (alg === SCHNORR) return { alg, secret, pk: schnorrPublicKey(secret), sk: secret };
-  if (alg === MLDSA44) { const k = mlDsaKeygen(secret); return { alg, secret, pk: k.pk, sk: k.sk }; }
+  if (isMlDsa(alg)) { const k = mlDsaKeygen(secret, alg); return { alg, secret, pk: k.pk, sk: k.sk }; }
   throw new Error(`not a hot key algorithm: ${alg}`);
 }
 

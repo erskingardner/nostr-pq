@@ -1,7 +1,7 @@
 // §10 Daily events: attribution, verification (incl. pqsig and carrier keys), and signing.
 import { type Config } from './constants.ts';
 import { fromHex, parseB64, parseDec, parseHex, toB64, toHex } from './encoding.ts';
-import { ALGS, isClassical, isOffSecp256k1, isValidXOnly, MLDSA44, mlDsaSign, pqVerify, SCHNORR, schnorrPublicKey, type Rand } from './algs.ts';
+import { ALGS, isClassical, isMlDsa, isOffSecp256k1, isValidXOnly, mlDsaSign, pqVerify, SCHNORR, schnorrPublicKey, type Rand } from './algs.ts';
 import { keyId, type HotKey } from './derive.ts';
 import { checkNip01, finalizeEvent, type Event } from './event.ts';
 import { signedMessage, transcriptDigest } from './transcript.ts';
@@ -17,7 +17,8 @@ export type DailyCode =
   | 'pqsig_without_pq_id' | 'bad_pqsig_tag'
   | 'unknown_key_id' | 'pqsig_key_classical' | 'bad_pqsig' | 'not_authorized' | 'after_key_end';
 
-export type DailyOutcome = 'valid' | 'valid_historical' | 'unverified' | 'need_state' | 'not_pq' | `invalid:${DailyCode}`;
+export type DailyOutcome =
+  | 'valid' | 'valid_historical' | 'unverified' | 'unsupported' | 'need_state' | 'not_pq' | `invalid:${DailyCode}`;
 
 export interface DailyResult {
   outcome: DailyOutcome;
@@ -33,7 +34,7 @@ export interface DailyResult {
 export interface StateView {
   readonly config: Config;
   get(pqIdHex: string): IdentityRecord | undefined;
-  attributeUntagged(pubkeyHex: string): string | null;
+  attributeUntagged(pubkeyHex: string, now: number, anchoredBefore: AnchoredBefore): string | null;
 }
 
 /** §7.4 end of validity T_end(K); Infinity if nothing applies. Sunsets apply to classical algs only. */
@@ -94,7 +95,7 @@ export function verifyDaily(view: StateView, input: unknown, now: number, anchor
   }
 
   // 3. Attribution
-  pqId = pqIdTag ? pqIdTag[1] : view.attributeUntagged(E.pubkey);
+  pqId = pqIdTag ? pqIdTag[1] : view.attributeUntagged(E.pubkey, now, anchoredBefore);
   if (pqId === null) return done('not_pq');
   rec = view.get(pqId);
   if (!rec) return done('need_state');
@@ -106,6 +107,7 @@ export function verifyDaily(view: StateView, input: unknown, now: number, anchor
     K = C.hot.find((h) => h.keyId === pqsig[1]);
     if (!K) return invalid('unknown_key_id');
     if (isClassical(K.alg)) return invalid('pqsig_key_classical');
+    if (!view.config.hotAlgs.includes(K.alg)) return done('unsupported'); // before any length check
     const sig = parseB64(pqsig[2], ALGS[K.alg].sig); // the named key's algorithm
     const M = signedMessage('hot', K.alg, fromHex(K.keyId), transcriptDigest(E, 'hot'));
     if (!sig || !pqVerify(K.alg, K.pk, M, sig)) return invalid('bad_pqsig');
@@ -137,7 +139,7 @@ export interface SignDailyOptions {
   /** Tags without `pqsig` (any `pqsig` given here is dropped). Include `pq_id` to attribute. */
   tags: string[][];
   content: string;
-  /** An ML-DSA-44 hot key: adds a `pqsig` as the last tag. */
+  /** An ML-DSA hot key (44, 65 or 87): adds a `pqsig` as the last tag. */
   pq?: HotKey | null;
   /** Randomness for pqsig and the outer sig. Default: hedged (production). */
   rand?: Rand;
@@ -148,11 +150,11 @@ export function signDaily(o: SignDailyOptions): Event {
   const rand = o.rand ?? 'hedged';
   let tags = o.tags.filter((t) => t[0] !== 'pqsig');
   if (o.pq) {
-    if (o.pq.alg !== MLDSA44) throw new Error('pqsig needs a post-quantum hot key');
+    if (!isMlDsa(o.pq.alg)) throw new Error('pqsig needs a post-quantum hot key');
     const pubkey = toHex(schnorrPublicKey(o.carrierSecret));
     const kid = keyId(o.pq.alg, o.pq.pk);
     const D = transcriptDigest({ pubkey, created_at: o.createdAt, kind: o.kind, tags, content: o.content }, 'hot');
-    const sig = mlDsaSign(o.pq.sk, signedMessage('hot', o.pq.alg, kid, D), rand);
+    const sig = mlDsaSign(o.pq.sk, signedMessage('hot', o.pq.alg, kid, D), rand, o.pq.alg);
     tags = [...tags, ['pqsig', toHex(kid), toB64(sig)]];
   }
   return finalizeEvent({ created_at: o.createdAt, kind: o.kind, tags, content: o.content }, o.carrierSecret, rand);

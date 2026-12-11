@@ -1,13 +1,13 @@
 # nostr-pq (TypeScript)
 
-An independent second implementation of `spec/wire-draft.md` **v0.3**. It was written from the
+An independent second implementation of `spec/wire-draft.md` **v0.4**. It was written from the
 spec text only. I did not read the Rust reference, and I used the vectors only to check my work.
 Where the spec was unclear, the choices are logged in `spec/DECISIONS.md` §2 (M3 entries).
 
 ## Run
 
 ```sh
-npm install   # exact pins + lockfile: @noble/post-quantum 0.8.0, @noble/curves 2.5.0, @noble/hashes 2.5.0, @scure/bip39 2.5.0
+npm install   # exact pins + lockfile: @noble/post-quantum 0.8.0 (ML-DSA-44/65/87, SLH-DSA, X-Wing), @noble/curves 2.5.0, @noble/hashes 2.5.0, @scure/bip39 2.5.0
 npm test      # every case in every file in ../vectors, plus a few library round-trips
 ```
 
@@ -60,5 +60,11 @@ Every signing function takes `rand: Rand`:
   `JSON.stringify`. The serialization test also checks that the two agree, as §1.4 says they should.
 - **Base64** is a small hand-written decoder plus the §1.2 round-trip test. Node's `Buffer` is
   not used, because it is lenient.
+- **Verifier config** (`Config`): `kindKeyState`, `sunset`, and `hotAlgs`, the hot algorithms
+  whose signatures this verifier checks. The default is all four; `new Verifier` throws if
+  `schnorr-secp256k1` or `ml-dsa-44` is missing. `hotAlgs` only affects daily `pqsig` checks
+  (`unsupported`), never key-state validity.
+- **Home copies** (§9.2, v0.4): each identity record keeps every valid copy published under its
+  own home key, for the post-sunset rule-2 anchor check.
 - **History oracle.** `verifyDaily(event, now, anchoredBefore)` takes
   `anchoredBefore(event, t) => boolean`. The vector checker builds it from `anchors`.

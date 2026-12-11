@@ -35,7 +35,7 @@ const USAGE: &str = "usage: naq <command> [options]
 
   genesis   --signer F --backup F [--home-secret HEX] [--chain-len N] [--standby-seed]
             [--mnemonic WORDS] [--kem] [--days N]
-  device    --out F [--ml-dsa]
+  device    --out F [--ml-dsa [--ml-dsa-alg ml-dsa-44|ml-dsa-65|ml-dsa-87]]
   authorize --signer F --device F [--key schnorr|ml-dsa] [--days N]
   renew     --signer F [KEY] [--days N]          (no KEY: every active classical key)
   retire    --signer F KEY
@@ -76,6 +76,9 @@ struct BackupFile {
 struct DeviceFile {
     schnorr_secret: String,
     ml_dsa_xi: Option<String>,
+    /// The ML-DSA parameter set of `ml_dsa_xi`; absent means `ml-dsa-44`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ml_dsa_alg: Option<String>,
     /// Set by `authorize`: the identity this device posts for.
     pq_id: Option<String>,
     home: Option<String>,
@@ -229,18 +232,28 @@ impl SignerFile {
     }
 }
 
-/// A device's public key: its Schnorr key, or (`ml-dsa`) its ML-DSA-44 key.
+/// A device's public key: its Schnorr key, or (`ml-dsa`) its ML-DSA key.
 fn device_key(dev: &DeviceFile, which: &str) -> (Alg, Vec<u8>) {
     match which {
         "schnorr" => (Alg::SchnorrSecp256k1, schnorr_pk(&dev.schnorr_secret).to_vec()),
-        "ml-dsa" => (Alg::MlDsa44, ml_dsa_key(dev).public()),
+        "ml-dsa" => {
+            let k = ml_dsa_key(dev);
+            (k.alg(), k.public())
+        }
         _ => die("--key is schnorr or ml-dsa"),
     }
 }
 
 fn ml_dsa_key(dev: &DeviceFile) -> MlDsaKey {
     let xi = dev.ml_dsa_xi.as_deref().unwrap_or_else(|| die("device has no ML-DSA key (naq device --ml-dsa)"));
-    MlDsaKey::from_xi(&unhex(xi, "ml_dsa_xi"))
+    MlDsaKey::from_xi(ml_dsa_alg(dev.ml_dsa_alg.as_deref()), &unhex(xi, "ml_dsa_xi"))
+}
+
+fn ml_dsa_alg(name: Option<&str>) -> Alg {
+    match Alg::from_id(name.unwrap_or("ml-dsa-44")) {
+        Some(a @ (Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87)) => a,
+        _ => die("--ml-dsa-alg is ml-dsa-44, ml-dsa-65 or ml-dsa-87"),
+    }
 }
 
 /// The hot key a command acts on: `--key-id HEX`, or `--device F [--key schnorr|ml-dsa]`.
@@ -442,7 +455,9 @@ fn rotate(ctx: &Ctx, mut a: Args) {
 
 fn device(mut a: Args) {
     let out = a.req("--out");
-    let ml_dsa = a.flag("--ml-dsa");
+    let ml_alg = a.get("--ml-dsa-alg");
+    let ml_dsa = a.flag("--ml-dsa") || ml_alg.is_some();
+    let ml_alg = ml_alg.map(|n| ml_dsa_alg(Some(&n)).id().to_string());
     a.done();
     if std::path::Path::new(&out).exists() {
         die(&format!("{out} exists; not overwriting"));
@@ -450,6 +465,7 @@ fn device(mut a: Args) {
     let dev = DeviceFile {
         schnorr_secret: hex::encode(random32()),
         ml_dsa_xi: ml_dsa.then(|| hex::encode(random32())),
+        ml_dsa_alg: ml_alg,
         pq_id: None,
         home: None,
     };
@@ -484,9 +500,9 @@ fn note(ctx: &Ctx, mut a: Args) {
 fn show_device(dev: &DeviceFile) {
     let mut out = json!({ "schnorr": { "pubkey": hex::encode(schnorr_pk(&dev.schnorr_secret)),
         "key_id": hex::encode(key_id(Alg::SchnorrSecp256k1, &schnorr_pk(&dev.schnorr_secret))) } });
-    if let Some(xi) = &dev.ml_dsa_xi {
-        let pk = MlDsaKey::from_xi(&unhex(xi, "ml_dsa_xi")).public();
-        out["ml-dsa-44"] = json!({ "key_id": hex::encode(key_id(Alg::MlDsa44, &pk)) });
+    if dev.ml_dsa_xi.is_some() {
+        let k = ml_dsa_key(dev);
+        out[k.alg().id()] = json!({ "key_id": hex::encode(key_id(k.alg(), &k.public())) });
     }
     out["pq_id"] = json!(dev.pq_id);
     println!("{}", serde_json::to_string_pretty(&out).unwrap());

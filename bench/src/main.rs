@@ -39,6 +39,12 @@ fn keypair(label: &str, i: u64) -> secp256k1::Keypair {
 
 // ---------------------------------------------------------------- sizes
 
+/// The `i`-th ML-DSA test key of a parameter set.
+fn ml_key(alg: Alg, i: u64) -> MlDsaKey {
+    let label = if alg == Alg::MlDsa44 { "ml" } else { alg.id() };
+    MlDsaKey::from_xi(alg, &seed(label, i))
+}
+
 /// A signed key-state for `chain` at `epoch`, with `n` hot keys of `alg` and optionally a KEM key.
 fn state(chain: &Chain, epoch: u64, alg: Alg, n: usize, kem: bool) -> Event {
     let home = keypair("home", 0);
@@ -46,9 +52,9 @@ fn state(chain: &Chain, epoch: u64, alg: Alg, n: usize, kem: bool) -> Event {
     s.kem = kem.then(|| x_wing_public(&kem_seed(&seed("pq", 0), 0)));
     s.hot = (0..n as u64)
         .map(|i| match alg {
-            Alg::MlDsa44 => HotKey {
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => HotKey {
                 alg,
-                pk: MlDsaKey::from_xi(&seed("ml", i)).public(),
+                pk: ml_key(alg, i).public(),
                 status: Status::Active { exp: None },
             },
             _ => HotKey {
@@ -94,17 +100,30 @@ fn sizes() {
     for n in [1, 3, 30] {
         row("Schnorr devices", Alg::SchnorrSecp256k1, n, 0, true);
     }
-    for n in [1, 3, 30] {
-        row("ML-DSA-44 devices", Alg::MlDsa44, n, 0, true);
+    for (what, alg) in [
+        ("ML-DSA-44 devices", Alg::MlDsa44),
+        ("ML-DSA-65 devices", Alg::MlDsa65),
+        ("ML-DSA-87 devices", Alg::MlDsa87),
+    ] {
+        for n in [1, 3, 30] {
+            row(what, alg, n, 0, true);
+        }
     }
     for e in [1, 10, 16] {
         row("after rotations", Alg::SchnorrSecp256k1, 1, e, true);
     }
-    row("largest allowed", Alg::MlDsa44, 512, 16, true);
+    for alg in [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87] {
+        row("largest allowed", alg, 512, 16, true);
+    }
+    // One hot entry of each algorithm, measured as the difference it makes.
+    let base = len(&state(&chain, 0, Alg::SchnorrSecp256k1, 0, true));
+    let per = [Alg::SchnorrSecp256k1, Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87]
+        .map(|alg| format!("{} {}", alg.id(), len(&state(&chain, 0, alg, 1, true)) - base));
+    println!();
+    println!("One hot entry, including its comma: {}", per.join(", "));
 
     // Daily events: a short note, tagged, and with a pqsig.
     let carrier = keypair("carrier", 0);
-    let ml = MlDsaKey::from_xi(&seed("ml", 0));
     let pq_tag = vec![
         "pq_id".into(),
         hex::encode(chain.pq_id),
@@ -121,10 +140,13 @@ fn sizes() {
         "| with `pq_id` tag | {} |",
         len(&note(vec![pq_tag.clone()], None))
     );
-    println!(
-        "| with `pq_id` + `pqsig` (ML-DSA-44) | {} |",
-        len(&note(vec![pq_tag], Some(&ml)))
-    );
+    for alg in [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87] {
+        println!(
+            "| with `pq_id` + `pqsig` ({}) | {} |",
+            alg.id(),
+            len(&note(vec![pq_tag.clone()], Some(&ml_key(alg, 0))))
+        );
+    }
 }
 
 // ---------------------------------------------------------------- timings
@@ -183,22 +205,17 @@ fn timings() {
         }),
     );
 
-    let ml = MlDsaKey::from_xi(&seed("ml", 0));
-    let (ml_pk, ml_sig) = (ml.public(), ml.sign(&msg, DET));
-    row(
-        "ML-DSA-44 keygen",
-        median(100, fast, || MlDsaKey::from_xi(&seed("ml", 1))),
-    );
-    row(
-        "ML-DSA-44 sign (hedged)",
-        median(100, fast, || ml.sign(&msg, Randomness::Hedged)),
-    );
-    row(
-        "ML-DSA-44 verify",
-        median(100, fast, || {
-            nostr_pq::crypto::ml_dsa_verify(&ml_pk, &msg, &ml_sig)
-        }),
-    );
+    for alg in [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87] {
+        let ml = ml_key(alg, 0);
+        let (ml_pk, ml_sig) = (ml.public(), ml.sign(&msg, DET));
+        let name = alg.id().replace("ml-dsa", "ML-DSA");
+        row(&format!("{name} keygen"), median(100, fast, || ml_key(alg, 1)));
+        row(&format!("{name} sign (hedged)"), median(100, fast, || ml.sign(&msg, Randomness::Hedged)));
+        row(
+            &format!("{name} verify"),
+            median(100, fast, || nostr_pq::crypto::ml_dsa_verify(alg, &ml_pk, &msg, &ml_sig)),
+        );
+    }
 
     let kp = keypair("carrier", 0);
     let (spk, ssig) = (
@@ -253,7 +270,7 @@ fn timings() {
         hex::encode(chain.pq_id),
         hex::encode(xonly(&keypair("home", 0))),
     ];
-    let pq_note = sign_daily(&kp, T0 + 60, 1, vec![tag], "gm".into(), Some(&ml), DET);
+    let pq_note = sign_daily(&kp, T0 + 60, 1, vec![tag], "gm".into(), Some(&ml_key(Alg::MlDsa44, 0)), DET);
     let plain = sign_daily(&kp, T0 + 60, 1, vec![], "gm".into(), None, DET);
     row(
         "daily verify (§10.2), pqsig over a carrier",

@@ -1,7 +1,7 @@
 // §2 Algorithm identifiers, and the only places this package calls the signature libraries.
 // Every PQ signature in the spec uses pure mode with ctx = CTX (§8.1); nothing else is reachable.
 import { slh_dsa_sha2_256s } from '@noble/post-quantum/slh-dsa.js';
-import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
+import { ml_dsa44, ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { CTX, SECP256K1_N } from './constants.ts';
@@ -10,6 +10,8 @@ import { bytesToBigInt } from './encoding.ts';
 export const SLH = 'slh-dsa-sha2-256s';
 export const SCHNORR = 'schnorr-secp256k1';
 export const MLDSA44 = 'ml-dsa-44';
+export const MLDSA65 = 'ml-dsa-65'; // optional (§2)
+export const MLDSA87 = 'ml-dsa-87'; // optional (§2)
 export const XWING = 'x-wing';
 
 /** Public-key and signature (or ciphertext) lengths in bytes. */
@@ -17,12 +19,18 @@ export const ALGS: Record<string, { pk: number; sig: number }> = {
   [SLH]: { pk: 64, sig: 29792 },
   [SCHNORR]: { pk: 32, sig: 64 },
   [MLDSA44]: { pk: 1312, sig: 2420 },
+  [MLDSA65]: { pk: 1952, sig: 3309 },
+  [MLDSA87]: { pk: 2592, sig: 4627 },
   [XWING]: { pk: 1216, sig: 1120 },
 };
 
-/** Allowed values per role (§7.2). Reserved ids (`ml-dsa-65`, `ml-dsa-87`) are simply absent. */
+/**
+ * Allowed values per role (§7.2). Every verifier accepts all of HOT_ALGS in key-states (lengths
+ * from ALGS); which of them it can *verify* is configuration (`Config.hotAlgs`, §2).
+ */
 export const ROOT_ALGS = new Set([SLH]);
-export const HOT_ALGS = new Set([SCHNORR, MLDSA44]);
+export const HOT_ALGS = new Set([SCHNORR, MLDSA44, MLDSA65, MLDSA87]);
+export const REQUIRED_HOT_ALGS = [SCHNORR, MLDSA44];
 export const KEM_ALGS = new Set([XWING]);
 export const HOT_MIN_ALGS = new Set([MLDSA44]);
 export const CLASSICAL = new Set([SCHNORR]);
@@ -55,26 +63,31 @@ export function slhSign(sk: Uint8Array, msg: Uint8Array, rand: Rand = 'hedged'):
   return slh_dsa_sha2_256s.sign(msg, sk, { context: CTX, extraEntropy: pqEntropy(rand) });
 }
 
-// ---- ML-DSA-44 (PQ hot keys) ------------------------------------------------------------------
+// ---- ML-DSA-44 / -65 / -87 (PQ hot keys) --------------------------------------------------------
 
 export interface MlDsaKey { pk: Uint8Array; sk: Uint8Array }
 
-/** FIPS 204 ML-DSA.KeyGen_internal(ξ). */
-export function mlDsaKeygen(xi: Uint8Array): MlDsaKey {
+const ML_DSA: Record<string, typeof ml_dsa44> = { [MLDSA44]: ml_dsa44, [MLDSA65]: ml_dsa65, [MLDSA87]: ml_dsa87 };
+export const isMlDsa = (alg: string): boolean => alg in ML_DSA;
+
+/** FIPS 204 ML-DSA.KeyGen_internal(ξ) for the parameter set `alg`. */
+export function mlDsaKeygen(xi: Uint8Array, alg: string = MLDSA44): MlDsaKey {
   if (xi.length !== 32) throw new Error('ML-DSA seed ξ must be 32 bytes');
-  const { publicKey, secretKey } = ml_dsa44.keygen(xi);
+  if (!isMlDsa(alg)) throw new Error(`not an ML-DSA algorithm: ${alg}`);
+  const { publicKey, secretKey } = ML_DSA[alg].keygen(xi);
   return { pk: publicKey, sk: secretKey };
 }
 
-export function mlDsaSign(sk: Uint8Array, msg: Uint8Array, rand: Rand = 'hedged'): Uint8Array {
-  return ml_dsa44.sign(msg, sk, { context: CTX, extraEntropy: pqEntropy(rand) });
+export function mlDsaSign(sk: Uint8Array, msg: Uint8Array, rand: Rand = 'hedged', alg: string = MLDSA44): Uint8Array {
+  if (!isMlDsa(alg)) throw new Error(`not an ML-DSA algorithm: ${alg}`);
+  return ML_DSA[alg].sign(msg, sk, { context: CTX, extraEntropy: pqEntropy(rand) });
 }
 
 /** Verify a PQ signature by alg id. False (never throws) for wrong lengths or unknown algs. */
 export function pqVerify(alg: string, pk: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean {
   const lens = ALGS[alg];
   if (!lens || pk.length !== lens.pk || sig.length !== lens.sig) return false;
-  const impl = alg === SLH ? slh_dsa_sha2_256s : alg === MLDSA44 ? ml_dsa44 : null;
+  const impl = alg === SLH ? slh_dsa_sha2_256s : ML_DSA[alg] ?? null;
   if (!impl) return false;
   try { return impl.verify(sig, msg, pk, { context: CTX }); } catch { return false; }
 }

@@ -1,6 +1,7 @@
 # Measurements (M5)
 
-Wire spec v0.3, measured 2026-12-10. How to reproduce each table is in [README.md](README.md).
+Wire spec v0.4, measured 2026-12-10; the ML-DSA-65 and ML-DSA-87 rows on 2026-12-11. v0.4 changed
+no bytes of the events measured here, only added the optional algorithms. How to reproduce each table is in [README.md](README.md).
 
 **Machine:** Apple M4 Max (14 cores), macOS 27.2.1. Rust reference with crates pinned as in
 `rust/Cargo.toml`, release build. Node 24.22.1. Headless Chrome 158. Phone: iPhone 16e, Safari 27 (see
@@ -8,8 +9,10 @@ Wire spec v0.3, measured 2026-12-10. How to reproduce each table is in [README.m
 
 **Summary.**
 - A key-state is about **42 KB**, and 39.7 KB of that is the SLH-DSA `rootsig`. Rotations and
-  Schnorr devices barely change it. 30 ML-DSA-44 devices bring it to 96 KB, and the largest state
-  the limits allow is 958 KB, just under the 1 MiB floor (R10).
+  Schnorr devices barely change it. 30 ML-DSA-44 devices bring it to 96 KB (121 KB with
+  ML-DSA-65, 147 KB with ML-DSA-87). Key-states have no size cap: 512 hot keys at epoch 16 come
+  to 958 KB with ML-DSA-44, which fits the 1 MiB relay floor (R10), and 1.83 MB with ML-DSA-87,
+  which does not.
 - Verifying one is cheap: **0.32 ms** natively, 1.1 ms (WASM) to 2.9 ms (JS) in a desktop browser,
   1.8–2.6 ms on an iPhone 16e. Signing one is the slow part: 141 ms natively, 0.5–0.7 s in a
   desktop browser, 0.8–1.1 s on the phone. It happens only when the state changes, on the signer.
@@ -20,7 +23,8 @@ Wire spec v0.3, measured 2026-12-10. How to reproduce each table is in [README.m
   3.5 s (JS) to verify on one core. SLH-DSA signatures are random bytes, so WebSocket
   compression can't shrink them.
 - A daily note grows from 344 to 487 bytes with a `pq_id` tag, and to 3.7 KB with an ML-DSA-44
-  `pqsig`. Verifying a `pqsig` note costs 71 µs natively.
+  `pqsig` (4.9 KB with ML-DSA-65, 6.7 KB with ML-DSA-87). Verifying a `pqsig` note costs 71 µs
+  natively. ML-DSA-65 and -87 sign in 0.23–0.25 ms and verify in 63–101 µs.
 - **Default relay limits:** strfry's 64 KiB rejects any state with more than 13 ML-DSA-44 hot keys.
   nostr-rs-relay (256 KiB) and khatru (500 KB) take every typical state but not the largest.
   wok (1 MiB) takes them all.
@@ -39,25 +43,41 @@ key as the outer signer, deterministic signing (hedged signing gives the same le
 | ML-DSA-44 devices | 1 × ml-dsa-44 | 0 | yes | 43,922 |
 | ML-DSA-44 devices | 3 × ml-dsa-44 | 0 | yes | 47,490 |
 | ML-DSA-44 devices | 30 × ml-dsa-44 | 0 | yes | 95,658 |
+| ML-DSA-65 devices | 1 × ml-dsa-65 | 0 | yes | 44,774 |
+| ML-DSA-65 devices | 3 × ml-dsa-65 | 0 | yes | 50,046 |
+| ML-DSA-65 devices | 30 × ml-dsa-65 | 0 | yes | 121,218 |
+| ML-DSA-87 devices | 1 × ml-dsa-87 | 0 | yes | 45,626 |
+| ML-DSA-87 devices | 3 × ml-dsa-87 | 0 | yes | 52,602 |
+| ML-DSA-87 devices | 30 × ml-dsa-87 | 0 | yes | 146,778 |
 | after rotations | 1 × schnorr-secp256k1 | 1 | yes | 42,360 |
 | after rotations | 1 × schnorr-secp256k1 | 10 | yes | 43,486 |
 | after rotations | 1 × schnorr-secp256k1 | 16 | yes | 44,236 |
 | largest allowed | 512 × ml-dsa-44 | 16 | yes | 957,547 |
+| largest allowed | 512 × ml-dsa-65 | 16 | yes | 1,393,771 |
+| largest allowed | 512 × ml-dsa-87 | 16 | yes | 1,829,995 |
+
+"Largest allowed" is `MAX_HOT_KEYS` (512) entries at the highest epoch the default chain reaches.
+The protocol puts no size cap on a key-state (wire spec §7.2), so the ML-DSA-65 and -87 states are
+valid even though they exceed the 1 MiB relay floor.
 
 Per tag, including its separating comma: `rootsig` 39,739 bytes (base64 of 29,792); the X-Wing
-`kem` tag 1,644; a Schnorr hot entry 97; an ML-DSA-44 hot entry 1,784; a rotation
-(`past_root`) 125.
+`kem` tag 1,644; a hot entry 97 (Schnorr), 1,784 (ML-DSA-44), 2,636 (ML-DSA-65) or 3,488
+(ML-DSA-87); a rotation (`past_root`) 125.
 
 | Daily event (kind 1, content "gm") | Bytes |
 | --- | ---: |
 | plain NIP-01 | 344 |
 | with `pq_id` tag | 487 |
 | with `pq_id` + `pqsig` (ML-DSA-44) | 3,747 |
+| with `pq_id` + `pqsig` (ML-DSA-65) | 4,931 |
+| with `pq_id` + `pqsig` (ML-DSA-87) | 6,691 |
 
 ## Native timings (Rust reference)
 
 Median of at least 5 (slow operations) to thousands of runs, on an otherwise idle machine.
-Signing is hedged (production mode).
+Signing is hedged (production mode). The ML-DSA-65 and -87 rows come from a later run on a busier
+machine; its ML-DSA-44 rows matched the ones here within 1%. The browser and phone tables below
+cover only ML-DSA-44, the required algorithm.
 
 | Operation | Median |
 | --- | ---: |
@@ -67,6 +87,12 @@ Signing is hedged (production mode).
 | ML-DSA-44 keygen | 41.6 µs |
 | ML-DSA-44 sign | 134 µs |
 | ML-DSA-44 verify | 40.5 µs |
+| ML-DSA-65 keygen | 71.5 µs |
+| ML-DSA-65 sign | 229 µs |
+| ML-DSA-65 verify | 62.9 µs |
+| ML-DSA-87 keygen | 108 µs |
+| ML-DSA-87 sign | 251 µs |
+| ML-DSA-87 verify | 101 µs |
 | BIP-340 Schnorr sign | 21.4 µs |
 | BIP-340 Schnorr verify | 15.2 µs |
 | key-state verify (§9.1), 1 hot key, epoch 0 | 316 µs |
@@ -146,8 +172,9 @@ except key-state verify (174 ms JS, 53 ms WASM), so phone figures are good to ab
 
 ## Root parameter set: SLH-DSA-SHA2-128s for comparison
 
-The protocol uses SLH-DSA-SHA2-256s (NIST Category 5) for roots. For feedback on XX.md
-(F-022), here is the Category 1 set from the same libraries. Native: `cargo run --release --
+The protocol uses SLH-DSA-SHA2-256s (NIST Category 5) for roots, and XX.md keeps it after
+weighing these numbers (F-022). Here is the Category 1 set from the same libraries, for
+comparison. Native: `cargo run --release --
 slh-params`; browser rows come from the same page as above. Keygen, signing and verifying here
 call the crates directly with a context string, outside the protocol.
 
@@ -199,12 +226,12 @@ speed. The relay side is cheap: the plugin verified and stored 2,000 events in 0
 
 ## Relay limits (default configuration, read from source)
 
-| Relay (commit) | Max event | Max WebSocket message | Typical state (42 KB) | 30 ML-DSA (96 KB) | Largest (958 KB) |
-| --- | --- | --- | :---: | :---: | :---: |
-| strfry (`4cd3cf6`) | 65,536 B normalized JSON (`events.maxEventSize`) | 131,072 B | yes | **no** | **no** |
-| nostr-rs-relay (`6324877`) | 262,144 B, the whole `EVENT` message (`limits.max_event_bytes`) | 262,144 B (frame and message) | yes | yes | **no** |
-| khatru (`9f99b98`) | none of its own | 512,000 B (`Relay.MaxMessageSize`) | yes | yes | **no** |
-| wok (`43129c3`) | 1,048,576 B (`events.max_event_size`) | 2,097,152 B | yes | yes | yes |
+| Relay (commit) | Max event | Max WebSocket message | Typical state (42 KB) | 30 ML-DSA-44 (96 KB) | Largest ML-DSA-44 (958 KB) | Largest ML-DSA-87 (1.83 MB) |
+| --- | --- | --- | :---: | :---: | :---: | :---: |
+| strfry (`4cd3cf6`) | 65,536 B normalized JSON (`events.maxEventSize`) | 131,072 B | yes | **no** | **no** | **no** |
+| nostr-rs-relay (`6324877`) | 262,144 B, the whole `EVENT` message (`limits.max_event_bytes`) | 262,144 B (frame and message) | yes | yes | **no** | **no** |
+| khatru (`9f99b98`) | none of its own | 512,000 B (`Relay.MaxMessageSize`) | yes | yes | **no** | **no** |
+| wok (`43129c3`) | 1,048,576 B (`events.max_event_size`) | 2,097,152 B | yes | yes | yes | **no** |
 
 Sources:
 - strfry: `strfry.conf:21` (`maxEventSize = 65536`) and `:102` (`maxWebsocketPayloadSize =
@@ -225,4 +252,6 @@ Sources:
 So at default settings, a state with one Schnorr key plus `k` ML-DSA-44 keys
 (42,235 + 1,784·k bytes) fits strfry for `k ≤ 13`, nostr-rs-relay for `k ≤ 123` and khatru for
 `k ≤ 263`. Moving the ecosystem to PQ-only devices (`hot_min`) therefore needs strfry operators to
-raise `maxEventSize`, which is what R10 asks of relays that claim support.
+raise `maxEventSize`, which is what R10 asks of relays that claim support. The 1 MiB floor covers
+every ML-DSA-44 state; an identity with hundreds of ML-DSA-65 or -87 devices needs relays that
+go beyond it.

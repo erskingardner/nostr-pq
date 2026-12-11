@@ -1,12 +1,12 @@
 # Nostr PQ Rotatable Identities: Provisional Wire Specification
 
-**Version 0.3** · 2026-12-10 · status: provisional; implemented in `rust/` and `ts/`
+**Version 0.4** · 2026-12-11 · status: provisional; implemented in `rust/` and `ts/`
 
-This document pins the bytes that the architecture draft
-[NIP-XX](https://github.com/nostr-protocol/nips/pull/2566) (`XX.md`) leaves open, for
-Phases 1–2 (unmodified relays). Where this document and `XX.md` disagree, this document
-records a deliberate choice; each one is listed in `DECISIONS.md`. Changes that `XX.md`
-itself should make are listed in `feedback-for-xx.md`.
+The NIP draft [NIP-XX](https://github.com/nostr-protocol/nips/pull/2566) (`XX.md`) is the
+normative overview of Phases 1–2 (unmodified relays). This document pins the same rules down
+to bytes and tests: reason codes, check orders, verifier state, and the formats the shared
+vectors in `vectors/` use. The two are meant to agree; a disagreement is a bug in one of them.
+Why each choice was made is in `DECISIONS.md`.
 
 Out of scope (interfaces only): the Phase 3 native envelope, OpenTimestamps proof formats,
 NIP-46 / NIP-55 signer RPCs, and the X-Wing message envelope.
@@ -104,10 +104,19 @@ An event's `id` is `hex(SHA-256(serialize(pubkey, created_at, kind, tags, conten
 | `slh-dsa-sha2-256s` | root | FIPS 205, pure, `CTX` | 64 | 29,792 sig | 88 | 39,724 |
 | `schnorr-secp256k1` | hot (classical), home | BIP-340 | 32 (x-only) | 64 sig | 44 | n/a (outer `sig`) |
 | `ml-dsa-44` | hot (PQ) | FIPS 204, pure, `CTX` | 1,312 | 2,420 sig | 1,752 | 3,228 |
+| `ml-dsa-65` | hot (PQ), optional | FIPS 204, pure, `CTX` | 1,952 | 3,309 sig | 2,604 | 4,412 |
+| `ml-dsa-87` | hot (PQ), optional | FIPS 204, pure, `CTX` | 2,592 | 4,627 sig | 3,456 | 6,172 |
 | `x-wing` | kem | draft-connolly-cfrg-xwing-kem-11 | 1,216 | 1,120 ct | 1,624 | n/a |
 
-Reserved (MUST be rejected by verifiers of this version, listed so the strings are not
-reused): `ml-dsa-65`, `ml-dsa-87`.
+**Required and optional.** `slh-dsa-sha2-256s`, `schnorr-secp256k1` and `ml-dsa-44` (and
+`x-wing`, for encryption) are required: every verifier of their role MUST implement them.
+`ml-dsa-65` and `ml-dsa-87` are optional: a verifier MAY implement them. Every verifier MUST
+still accept them in key-states, checking their lengths from this table, whether or not it
+implements them. A `pqsig` by a key whose algorithm the verifier doesn't implement is
+`unsupported` (§10.2 step 4). The verifier configuration's **`hot_algs`** lists the hot
+algorithms it implements; it always includes the required two (a configuration that leaves
+either out is a configuration error, which implementations MAY refuse), and both implementations
+default to all four. *(DECISIONS D-038.)*
 
 The **classical** set is `{schnorr-secp256k1}`. Every other hot algorithm is post-quantum.
 
@@ -198,8 +207,8 @@ a longer one) never produces related keys across calls.
 Hot signing keys are **never** derived. They are generated on the device:
 
 - `schnorr-secp256k1`: 32 CSPRNG bytes, retried until they form a valid secp256k1 secret key.
-- `ml-dsa-44`: 32 CSPRNG bytes `ξ`, passed to FIPS 204 `ML-DSA.KeyGen_internal(ξ)`. Devices
-  SHOULD store `ξ`.
+- `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`: 32 CSPRNG bytes `ξ`, passed to FIPS 204
+  `ML-DSA.KeyGen_internal(ξ)` for that parameter set. Devices SHOULD store `ξ`.
 
 ## 5. Identity
 
@@ -313,7 +322,12 @@ order, a wrong element count, or a non-canonical encoding is a reject.
 A key-state MUST NOT contain `pqsig` tags.
 
 Allowed values: root algorithms `{slh-dsa-sha2-256s}`; hot algorithms
-`{schnorr-secp256k1, ml-dsa-44}`; kem algorithms `{x-wing}`; `hot_min` values `{ml-dsa-44}`.
+`{schnorr-secp256k1, ml-dsa-44, ml-dsa-65, ml-dsa-87}`; kem algorithms `{x-wing}`; `hot_min`
+values `{ml-dsa-44}` (it means "no active classical keys", whatever PQ algorithms are listed).
+
+**No size limit.** A key-state has no size limit other than `MAX_HOT_KEYS`, and verifiers MUST
+NOT reject one for its size. `MIN_RELAY_EVENT_SIZE` is a requirement on relays (§11 R10), not a
+cap on states: 512 `ml-dsa-87` keys at epoch 16 come to about 1.8 MB (§13). *(DECISIONS D-039.)*
 
 The format carries nothing a verifier can compute: a root's position in the chain is its
 position among the `past_root` tags, `rootsig` uses the current root's algorithm, and a hot key's
@@ -352,8 +366,11 @@ verifiers would silently drop. Extensions bump `VERSION_TAG`. *(DECISIONS D-008.
   algorithm (XX.md leaves the date TBD; this version ships with no default). Entries for
   post-quantum algorithms are ignored everywhere. If `created_at ≥ sunset[alg]`, no `active`
   entry may use `alg` (`sunset_violation`).
-- `revoked` entries MUST be kept in every later state (§9.2 step S5). `retired` entries MAY
-  be dropped.
+- `revoked` entries MUST be kept in every later state (§9.2 step S5). `retired` entries SHOULD
+  stay for as long as their history matters, and MAY be dropped. Dropping one changes how the
+  key's old events verify: with no entry to find they are `invalid:not_authorized` (or
+  `invalid:unknown_key_id` for a `pqsig`), not `valid_historical`, and a dropped home key's
+  untagged events are no longer attributed at all (`not_pq`, §10.1 rule 2). *(DECISIONS D-041.)*
 
 The **end of validity** of an entry `K` is
 
@@ -397,7 +414,9 @@ carries no authority.
 
 **Bindings.** A secp256k1 key `N` is bound to `pq_id` when both the identity and `N` consent:
 
-- the **home key**: named by `home` in a valid state, and hosting a copy of that state (its outer `sig`);
+- the **home key**: named by `home` in a valid state, and hosting a copy of that state (its outer
+  `sig`). After the classical sunset, a hosted copy proves nothing on its own, so one must also be
+  anchored from before the sunset (§10.1 rule 2);
 - a **device key**: listed as a `schnorr-secp256k1` `hot` entry, and signing events that carry
   `["pq_id", pq_id, …]`.
 
@@ -481,8 +500,8 @@ compromise (§9.2 S4) and can only be cleared by rotating.
 
 ### 9.1 Stateless validation
 
-Input: event `S` and verifier configuration (`KIND_KEY_STATE`, `sunset` map). Output: a parsed
-state, or a reason code.
+Input: event `S` and verifier configuration (`KIND_KEY_STATE`, `sunset` map; `hot_algs` plays
+no part here, §2). Output: a parsed state, or a reason code.
 
 **What is normative.** Whether `S` is accepted or rejected is normative. The reason codes and
 the order below are RECOMMENDED: they make verifiers easy to compare against the shared vectors
@@ -559,6 +578,14 @@ identity's own root signs a newer state; resetting it would make the home key's 
 flap to `not_pq` whenever a mirror delivers a new state before the home copy. States are ordered lexicographically by `(root_epoch, seq)`, so a
 higher `root_epoch` wins regardless of `seq`. `created_at` plays no part in ordering.
 
+The verifier also keeps the identity's **home copies**: every candidate that passes §9.1 and
+arrived under the home key it names itself (`S.pubkey == S.home`), of any `(root_epoch, seq)`,
+whatever S2–S5 decide about it. After the classical sunset, §10.1 rule 2 needs one of them
+anchored before the sunset. (A verifier that never configures a classical sunset needs none.)
+Only one anchored copy per home key matters, so a verifier MAY discard the other copies under a
+home key once it holds one known to be anchored before the sunset, and MAY cache that result per
+`(pq_id, home)` rather than query the oracle for every untagged event.
+
 On receiving a candidate `S` (from the home copy, a mirror, or any other host):
 
 - S1. Run §9.1. On failure, the result is `rejected` (with the §9.1 code). `C` is unchanged, and the
@@ -594,7 +621,7 @@ refetch. Malformed `ks` tags are ignored. `ks` is never a reason to reject an ev
 
 ### 10.1 Attribution
 
-**Provisional decision (XX.md Open Question 1, option (b)):** each device signs with its own
+**Provisional (XX.md Open Question 3: per-device signing):** each device signs with its own
 key in `pubkey`. Upgraded clients aggregate those events under the identity. Option (a), where
 only the existing npub signs, is the special case of a single Schnorr hot key.
 
@@ -616,19 +643,30 @@ An event `E` is attributed to identity `X` if either:
    (`home_seen`, §9.2). This covers the existing npub's past and present events. The home copy
    is the home key's consent (§7.6 Bindings): without it, anyone could publish an identity of
    their own naming someone else's npub as home, then claim that npub's events, or list it as
-   `revoked` and get them rejected. If several identities qualify, `X` is the one with the
-   smallest `pq_id` (byte order). Other device keys must tag their events.
+   `revoked` and get them rejected.
+
+   **After the classical sunset** (`sunset[schnorr-secp256k1]` is configured and
+   `now ≥ sunset[schnorr-secp256k1]`), rule 2 also requires a home copy of `X` (§9.2: any state
+   of `X` that passed §9.1, published under `E.pubkey` and naming it as home) with
+   `anchored_before(copy, sunset[schnorr-secp256k1])` (§10.3). After a secp256k1 break anyone
+   can forge a home copy under any npub, naming an identity of their own with a smaller
+   `pq_id`; an anchor from before the sunset can't be forged. Before the sunset nothing changes.
+   *(DECISIONS D-040.)*
+
+   If several identities meet every condition of rule 2, `X` is the one with the smallest
+   `pq_id` (byte order). Other device keys must tag their events.
 
 An event with `pqsig` MUST carry a `pq_id` tag (`pqsig_without_pq_id`).
 
 ### 10.2 Verification
 
 Input: `E`, `now`, the verifier's §9.2 state, the `sunset` map, and the history oracle
-(§10.3). Output: one of `valid`, `valid_historical`, `unverified`, `need_state`, `not_pq`, or
-`invalid` (with a recommended code, as in §9.1: the outcome is normative, the code and check
-order are not), plus `stale` (from `ks`) and `tainted` (from §9.2) flags. The flags are
-reported for every outcome after `X` is known (step 3 succeeded), including `invalid:*` from
-steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are false.
+(§10.3). Output: one of `valid`, `valid_historical`, `unverified`, `unsupported`, `need_state`,
+`not_pq`, or `invalid` (with a recommended code, as in §9.1: the outcome is normative, the code
+and check order are not), plus `stale` (from `ks`) and `tainted` (from §9.2) flags. The flags
+are reported for every outcome after `X` is known (step 3 succeeded), including `unsupported`
+and `invalid:*` from steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they
+are false.
 
 1. NIP-01 validity of `E`, exactly as §9.1 step 1 (`bad_event_json`, `bad_event_id`,
    `bad_event_sig`). Phases 1–2 events always carry a valid outer signature, including
@@ -644,9 +682,10 @@ steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are f
 3. If `E` has no attribution (§10.1): `not_pq`. If no verified `C` exists for `X`: `need_state`.
 4. Select the key `K`:
    - **pqsig path** (`E` has `pqsig`): `K` is the `hot` entry with that `key_id`
-     (`unknown_key_id`); `K.alg` MUST be post-quantum (`pqsig_key_classical`); the signature
-     MUST have `K.alg`'s length and verify under `K.pk` with `K.alg` over `M` with `P = hot`
-     (`bad_pqsig`). `E.pubkey` is
+     (`unknown_key_id`); `K.alg` MUST be post-quantum (`pqsig_key_classical`); if `K.alg` is not
+     in the verifier's `hot_algs`, the outcome is `unsupported` and verification stops; otherwise
+     the signature MUST have `K.alg`'s length and verify under `K.pk` with `K.alg` over `M` with
+     `P = hot` (`bad_pqsig`). `E.pubkey` is
      a *carrier* key with no authority; it need not appear in the key-state. An event with an
      invalid `pqsig` MUST NOT fall back to the Schnorr path.
    - **Schnorr path** (no `pqsig`): `K` is the `hot` entry with alg `schnorr-secp256k1` whose
@@ -665,6 +704,8 @@ steps 4 and 5; for `need_state`, `not_pq` and failures in steps 1–2 they are f
        `valid_historical`.
 
 `unverified` is not `invalid`: it means "can't be shown to predate the key's end of validity".
+`unsupported` means the verifier can't check the signature's algorithm; clients SHOULD show such
+events as unverified rather than hide them.
 Clients MAY add a display grace window for recently expired, unrevoked keys; that is UI
 policy and not part of the outcome.
 
@@ -682,7 +723,9 @@ anchored_before(E, t) -> bool
 True iff there is a valid OpenTimestamps attestation of `E` whose Bitcoin block time is `< t`.
 The attested digest is NIP-03 v2 (`SHA-256("nostr-ots-v2" ‖ id ‖ sig)`, PR #2569). Proof
 formats and block-time rules are out of scope; implementations take the oracle as an
-interface, and vectors supply a fake (a table of event `id` → anchor time).
+interface, and vectors supply a fake (a table of event `id` → anchor time). The oracle is asked
+about daily events (step 5) and about key-state home copies (§10.1 rule 2 after the sunset), so
+the fake table holds ids of both.
 
 ### 10.4 Carrier keys
 
@@ -718,7 +761,8 @@ Daily events (attributed per §10.1):
 - R6. Reject `blocked: pq unverified` for `unverified` (a revoked key, or a classical key past
   sunset, without an anchor).
 - R7. Accept `valid` and `valid_historical`.
-- R8. `need_state`: accept (default), or reject under a `require_known_state` policy option.
+- R8. `need_state` and `unsupported`: accept (default), or reject under a stricter policy option
+  (`require_known_state`, `reject_unsupported`).
 - R9. `not_pq`: legacy behavior.
 
 Size floor (applies to every relay that claims support for this spec, upgraded or not):
@@ -727,17 +771,20 @@ Size floor (applies to every relay that claims support for this spec, upgraded o
   and WebSocket messages large enough to carry an `EVENT` message with such an event. It
   SHOULD advertise its limits in NIP-11 (`max_message_length`, `max_event_tags`).
 
-A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOCH`) is about
-960 KB, so it fits under the floor. Relays with smaller limits still work for typical accounts
-(§13), but this spec makes no promise about them.
+The floor covers every `ml-dsa-44` state the limits allow (at most 958 KB). States with hundreds
+of `ml-dsa-65` / `ml-dsa-87` keys can exceed it (up to about 1.8 MB) and reach only relays with
+larger limits; relays SHOULD raise their limits as accounts grow. Relays with smaller limits
+still work for typical accounts (§13), but this spec makes no promise about them.
 
 ## 12. Producer procedures (informative)
 
 - **Genesis:** obtain `pq_seed` (§4.1). Derive `R_0 … R_N` (§4.2; standbys optionally from a
   standby seed). Compute the chain (§5.1) and `pq_id` with the minimal nonce (§5.2). Choose the
   home key (the existing npub, or `Host_0`). Publish a `seq = 0` state under home, listing the
-  existing npub (if any) as an `active` Schnorr hot key. Keep `pq_seed` (and the standby seed)
-  offline; the signer holds only `R_0`'s 96-byte seed and the home key.
+  existing npub (if any) as an `active` Schnorr hot key. Owners SHOULD anchor this home copy
+  with OpenTimestamps (§10.3) and keep the attestation available: after the classical sunset,
+  verifiers need it to attribute the npub's untagged events (§10.1). Keep `pq_seed` (and the
+  standby seed) offline; the signer holds only `R_0`'s 96-byte seed and the home key.
 - **Add / renew / retire / revoke / `hot_min` / KEM change:** build the new state with
   `seq + 1` and `created_at` strictly greater than the previous state's (so legacy relays
   replace it). Bump every classical `exp` while you're at it. Sign `rootsig` with the current
@@ -748,7 +795,7 @@ A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOC
   with `R_{e+1}`. If the signer was compromised, also move `home` to a fresh key (e.g. the next
   `Host_k`) and revoke every hot key the signer held. A thief holding `R_e` can't do any of
   this, because they lack `R_{e+1}`.
-- **Moving to PQ-only (`hot_min`):** authorize an `ml-dsa-44` hot key on each device, then
+- **Moving to PQ-only (`hot_min`):** authorize an `ml-dsa-*` hot key on each device, then
   publish a state with `hot_min` in which every classical key is `retired` (or `revoked`, if
   the owner doubts secp256k1, §10.2). Each device keeps signing the outer `sig` with its old
   Schnorr key as carrier (§10.4) and adds `pq_id` and `pqsig` tags.
@@ -760,9 +807,11 @@ A largest-possible key-state (`MAX_HOT_KEYS` ML-DSA-44 entries at `MAX_ROOT_EPOC
 ## 13. Sizes (measured; details and timings in `bench/RESULTS.md`)
 
 Base key-state (one Schnorr hot key, X-Wing): 42,235 bytes, of which `rootsig` is 39,739. Each
-rotation adds 125 bytes, each Schnorr hot entry 97, each ML-DSA-44 hot entry 1,784. The
-largest state the limits allow (512 ML-DSA-44 keys at epoch 16) is 957,547 bytes. A daily note
-grows by 143 bytes with a `pq_id` tag and by a further 3,260 with an ML-DSA-44 `pqsig`.
+rotation adds 125 bytes. A hot entry adds 97 bytes (Schnorr), 1,784 (ML-DSA-44), 2,636
+(ML-DSA-65) or 3,488 (ML-DSA-87). With `MAX_HOT_KEYS` entries at epoch 16, a state is 957,547
+bytes with ML-DSA-44 keys, 1,393,771 with ML-DSA-65 and 1,829,995 with ML-DSA-87; there is no
+size cap (§7.2). A daily note grows by 143 bytes with a `pq_id` tag and by a further 3,260
+(ML-DSA-44), 4,444 (ML-DSA-65) or 6,204 (ML-DSA-87) with a `pqsig`.
 
 Relay defaults, read from source (2026-12-10):
 
@@ -798,6 +847,10 @@ it off the critical path:
 - **Verify off the UI thread** (a worker): in a browser without a JIT, such as Safari in
   Lockdown Mode, one key-state verify takes 35–120 ms.
 
+Trusted indexers MAY serve compact attestations of verified states (for example as NIP-85
+trusted assertions) for faster cold starts, while clients verify raw states for high-value
+contacts.
+
 ## 14. Open issues
 
 1. **Phase 3 envelope.** Pending convergence with #2575's `"v1:" + base64url(suite_id ‖ …)`
@@ -812,12 +865,23 @@ it off the critical path:
    recovers by rotating and moving home (§12); the rotation wins for every verifier that sees it.
    Not mitigated further.
 5. **OpenTimestamps profile, sunset date, default `exp`, NIP-19 prefixes, NIP-49 v2:** deferred.
+   That includes how verifiers find attestations for home copies (§10.1 rule 2), for example
+   NIP-03 attestation events.
 6. **Strict tags** (D-008) mean any key-state extension needs a new `VERSION_TAG`.
 7. **`kem` index.** Restoring historical KEM keys requires trying `kem/0 … kem/k`; the state
    doesn't record `k`.
 
 ## Changelog
 
+- **v0.4** (2026-12-11): synced with XX.md, which is now the normative overview. Optional hot
+  algorithms `ml-dsa-65` and `ml-dsa-87` (FIPS 204 pure mode with `CTX`): every verifier accepts
+  them in key-states, and a verifier that hasn't implemented one returns the new daily outcome
+  `unsupported`, which relays accept by default (D-038). Key-states have no size cap; the 1 MiB
+  floor binds relays only (D-039). After the Schnorr sunset, §10.1 rule 2 binds an untagged
+  event to an identity only if a valid home copy of one of its key-states is anchored before
+  the sunset (D-040). Dropping a retired hot entry is allowed but un-attributes its events
+  (D-041). §13.1 notes NIP-85 indexers. No byte changes for existing events; new vectors for
+  all of the above.
 - **v0.3** (2026-12-10): simplifications after both implementations. Untagged events are
   attributed through `home` only: the hosts set is replaced by one `home_seen` flag, which keeps
   the home key's consent (M3-017). Redundant fields removed: `past_root`

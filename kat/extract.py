@@ -80,16 +80,17 @@ def main():
                        ["tcId", "testPassed", "pk", "message", "context", "signature", "reason"]),
     })
 
-    is_mldsa = lambda m: m.get("parameterSet") == "ML-DSA-44"
-    pure = lambda m: is_mldsa(m) and m["signatureInterface"] == "external" and m["preHash"] == "pure" \
-        and not m.get("externalMu", False)
-    write("ml-dsa-44.json", {
-        "keyGen": keep(acvp(acvp_root, "ML-DSA-keyGen-FIPS204"), is_mldsa, ["tcId", "seed", "pk", "sk"]),
-        "sigGen": keep(acvp(acvp_root, "ML-DSA-sigGen-FIPS204"), pure,
-                       ["tcId", "message", "rnd", "pk", "sk", "context", "signature"]),
-        "sigVer": keep(acvp(acvp_root, "ML-DSA-sigVer-FIPS204"), pure,
-                       ["tcId", "testPassed", "pk", "message", "context", "signature", "reason"]),
-    })
+    for level in ("44", "65", "87"):
+        is_mldsa = lambda m, level=level: m.get("parameterSet") == "ML-DSA-" + level
+        pure = lambda m, is_mldsa=is_mldsa: is_mldsa(m) and m["signatureInterface"] == "external" \
+            and m["preHash"] == "pure" and not m.get("externalMu", False)
+        write(f"ml-dsa-{level}.json", {
+            "keyGen": keep(acvp(acvp_root, "ML-DSA-keyGen-FIPS204"), is_mldsa, ["tcId", "seed", "pk", "sk"]),
+            "sigGen": keep(acvp(acvp_root, "ML-DSA-sigGen-FIPS204"), pure,
+                           ["tcId", "message", "rnd", "pk", "sk", "context", "signature"]),
+            "sigVer": keep(acvp(acvp_root, "ML-DSA-sigVer-FIPS204"), pure,
+                           ["tcId", "testPassed", "pk", "message", "context", "signature", "reason"]),
+        })
 
     is_kem = lambda m: m.get("parameterSet") == "ML-KEM-768"
     write("ml-kem-768.json", {

@@ -7,7 +7,7 @@ our protocol. Protocol vectors live in `../vectors/`.
 | File | Source | Checks |
 | --- | --- | --- |
 | `slh-dsa-sha2-256s.json` | NIST ACVP (FIPS 205) | seeded keygen (SK.seed ‖ SK.prf ‖ PK.seed), pure sign with context (deterministic and hedged), verify incl. negative cases |
-| `ml-dsa-44.json` | NIST ACVP (FIPS 204) | keygen from ξ, pure sign with context (rnd = 0³² and explicit rnd), verify incl. negative cases |
+| `ml-dsa-44.json`, `ml-dsa-65.json`, `ml-dsa-87.json` | NIST ACVP (FIPS 204) | keygen from ξ, pure sign with context (rnd = 0³² and explicit rnd), verify incl. negative cases |
 | `ml-kem-768.json` | NIST ACVP (FIPS 203) | keygen from d ‖ z, encapsulation with fixed m, decapsulation incl. implicit rejection |
 | `x-wing.json` | draft-connolly-cfrg-xwing-kem-11, Appendix C | keygen from 32-byte seed, derandomized encapsulation, decapsulation |
 | `bip340.json` | bitcoin/bips | Schnorr sign with aux_rand, verify incl. negative cases |

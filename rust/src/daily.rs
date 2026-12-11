@@ -15,6 +15,8 @@ pub enum Outcome {
     Valid,
     ValidHistorical,
     Unverified,
+    /// The `pqsig` key's algorithm is one this verifier doesn't implement (§2, §10.2 step 4).
+    Unsupported,
     NeedState,
     NotPq,
     Invalid(Code),
@@ -26,6 +28,7 @@ impl Outcome {
             Outcome::Valid => "valid".into(),
             Outcome::ValidHistorical => "valid_historical".into(),
             Outcome::Unverified => "unverified".into(),
+            Outcome::Unsupported => "unsupported".into(),
             Outcome::NeedState => "need_state".into(),
             Outcome::NotPq => "not_pq".into(),
             Outcome::Invalid(c) => format!("invalid:{c}"),
@@ -74,9 +77,18 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
         },
         None => {
             // Rule 2: the home key, listed as a Schnorr hot key, and seen hosting the current
-            // state (its consent). Smallest pq_id wins (BTreeMap order).
-            let home_hot_key =
-                |t: &&Tracked| t.home_seen && t.current.state.home == pk && schnorr_entry(t, &pk).is_some();
+            // state (its consent). After the classical sunset, that consent must also be
+            // anchored before the sunset. Smallest pq_id among those qualifying wins (BTreeMap
+            // order).
+            let consent_anchored = |t: &Tracked| match tracker.cfg.sunset.get(&Alg::SchnorrSecp256k1) {
+                Some(&sunset) if now >= sunset => {
+                    t.home_copies.iter().any(|c| c.pubkey_bytes() == pk && history.anchored_before(c, sunset))
+                }
+                _ => true,
+            };
+            let home_hot_key = |t: &&Tracked| {
+                t.home_seen && t.current.state.home == pk && schnorr_entry(t, &pk).is_some() && consent_anchored(t)
+            };
             match tracker.ids.values().find(home_hot_key) {
                 Some(t) => t,
                 None => return result(Outcome::NotPq),
@@ -87,9 +99,9 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
         |outcome| DailyResult { outcome, stale: is_stale(ev, tracked), tainted: tracked.tainted_epoch.is_some() };
     // Step 4: select and check the key.
     let key = match &tags.pqsig {
-        Some(p) => match check_pqsig(ev, tracked, p) {
+        Some(p) => match check_pqsig(ev, tracked, p, tracker) {
             Ok(k) => k,
-            Err(c) => return flags(Outcome::Invalid(c)),
+            Err(outcome) => return flags(outcome),
         },
         None => match schnorr_entry(tracked, &pk) {
             Some(k) => k,
@@ -156,21 +168,23 @@ fn schnorr_entry<'a>(t: &'a Tracked, pk: &[u8; 32]) -> Option<&'a HotKey> {
 }
 
 /// Step 4, pqsig path. The outer key is a carrier and is never consulted (§10.4).
-fn check_pqsig<'a>(ev: &Event, t: &'a Tracked, p: &PqsigTag) -> Result<&'a HotKey, Code> {
-    let k = t.current.state.hot.iter().find(|k| k.key_id() == p.key_id).ok_or(Code::UnknownKeyId)?;
+fn check_pqsig<'a>(ev: &Event, t: &'a Tracked, p: &PqsigTag, tracker: &Tracker) -> Result<&'a HotKey, Outcome> {
+    let invalid = |c| Err(Outcome::Invalid(c));
+    let Some(k) = t.current.state.hot.iter().find(|k| k.key_id() == p.key_id) else {
+        return invalid(Code::UnknownKeyId);
+    };
     if k.alg.is_classical() {
-        return Err(Code::PqsigKeyClassical);
+        return invalid(Code::PqsigKeyClassical);
+    }
+    if !tracker.cfg.hot_algs.contains(&k.alg) {
+        return Err(Outcome::Unsupported);
     }
     if p.sig.len() != k.alg.sig_len() {
-        return Err(Code::BadPqsig);
+        return invalid(Code::BadPqsig);
     }
     let d = digest(&ev.pubkey, ev.created_at, ev.kind, &ev.tags, &ev.content);
     let m = message(Purpose::Hot, k.alg, Some(&p.key_id), &d);
-    let ok = match k.alg {
-        Alg::MlDsa44 => ml_dsa_verify(&k.pk, &m, &p.sig),
-        _ => false,
-    };
-    if ok { Ok(k) } else { Err(Code::BadPqsig) }
+    if ml_dsa_verify(k.alg, &k.pk, &m, &p.sig) { Ok(k) } else { invalid(Code::BadPqsig) }
 }
 
 /// Step 5.
@@ -204,7 +218,7 @@ fn is_stale(ev: &Event, t: &Tracked) -> bool {
     })
 }
 
-/// Sign a daily event (§10.1). With `pq`, adds a `pqsig` by that ML-DSA-44 hot key and uses
+/// Sign a daily event (§10.1). With `pq`, adds a `pqsig` by that ML-DSA hot key and uses
 /// `carrier` only for the outer signature (§10.4). `tags` should already carry `pq_id` if
 /// the event is to be attributed.
 pub fn sign_daily(
@@ -217,10 +231,10 @@ pub fn sign_daily(
     rnd: crate::crypto::Randomness,
 ) -> Event {
     if let Some(k) = pq {
-        let key_id = crate::keystate::key_id(Alg::MlDsa44, &k.public());
+        let key_id = crate::keystate::key_id(k.alg(), &k.public());
         let pubkey = hex::encode(crate::crypto::xonly(carrier));
         let d = digest(&pubkey, created_at, kind, &tags, &content);
-        let sig = k.sign(&message(Purpose::Hot, Alg::MlDsa44, Some(&key_id), &d), rnd);
+        let sig = k.sign(&message(Purpose::Hot, k.alg(), Some(&key_id), &d), rnd);
         tags.push(vec!["pqsig".into(), hex::encode(key_id), crate::encoding::b64(&sig)]);
     }
     Event::sign(carrier, created_at, kind, tags, content, rnd)

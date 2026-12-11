@@ -11,6 +11,16 @@
       "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
       "subset": "parameterSet ML-DSA-44; sigGen/sigVer restricted to signatureInterface=external, preHash=pure, externalMu=false"
     },
+    "ml-dsa-65.json": {
+      "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/ML-DSA-{keyGen,sigGen,sigVer}-FIPS204/internalProjection.json",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "subset": "parameterSet ML-DSA-65; sigGen/sigVer restricted to signatureInterface=external, preHash=pure, externalMu=false"
+    },
+    "ml-dsa-87.json": {
+      "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/ML-DSA-{keyGen,sigGen,sigVer}-FIPS204/internalProjection.json",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "subset": "parameterSet ML-DSA-87; sigGen/sigVer restricted to signatureInterface=external, preHash=pure, externalMu=false"
+    },
     "ml-kem-768.json": {
       "upstream": "https://github.com/usnistgov/ACVP-Server gen-val/json-files/ML-KEM-{keyGen,encapDecap}-FIPS203/internalProjection.json",
       "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",

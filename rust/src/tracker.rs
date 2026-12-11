@@ -38,6 +38,10 @@ pub struct Tracked {
     /// Some copy of `current` came under its own home key: the home key's consent to
     /// attribution rule 2 (§10.1).
     pub home_seen: bool,
+    /// Every valid copy of any state of this identity that arrived under the home key it names
+    /// (`pubkey == home`), whatever S2–S5 decided about it. After the classical sunset, rule 2
+    /// needs one of them anchored before the sunset (§10.1).
+    pub home_copies: Vec<Event>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -58,10 +62,15 @@ impl Tracker {
             Err(code) => return Offer::Rejected(code), // S1: unavailability, not a change
         };
         let under_home = s.host == s.state.home;
+        let home_copy = under_home.then(|| ev.clone());
         let Some(t) = self.ids.get_mut(&s.state.pq_id) else {
-            self.ids.insert(s.state.pq_id, Tracked { current: s, tainted_epoch: None, home_seen: under_home });
+            let home_copies = home_copy.into_iter().collect();
+            self.ids.insert(s.state.pq_id, Tracked { current: s, tainted_epoch: None, home_seen: under_home, home_copies });
             return Offer::Accepted; // S2
         };
+        if let Some(c) = home_copy.filter(|c| t.home_copies.iter().all(|h| h.id != c.id)) {
+            t.home_copies.push(c);
+        }
         let c = &t.current;
         let (s_pos, c_pos) = ((s.state.root_epoch, s.state.seq), (c.state.root_epoch, c.state.seq));
         if s_pos < c_pos {

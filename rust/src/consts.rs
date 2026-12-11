@@ -1,7 +1,7 @@
 //! Constants (wire §0) and verifier configuration.
 
 use crate::alg::Alg;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Provisional key-state kind. Collides with PR #2434 on the live network, so every
 /// implementation takes it from [`Config`] rather than hard-coding it.
@@ -28,17 +28,26 @@ pub mod label {
     pub const SIG: &str = "nostr-pq-v1/sig";
 }
 
-/// Verifier configuration: the key-state kind and the optional classical sunset times.
+/// Verifier configuration: the key-state kind, the optional classical sunset times, and the
+/// hot algorithms this verifier implements.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub kind_key_state: u64,
     /// `sunset[alg]`: from this Unix time on, `alg` signatures are presumed forgeable.
     /// XX.md leaves the date TBD, so there is no default (DECISIONS D-022).
     pub sunset: BTreeMap<Alg, u64>,
+    /// Hot algorithms whose signatures this verifier checks. `schnorr-secp256k1` and
+    /// `ml-dsa-44` are required; `ml-dsa-65` and `ml-dsa-87` are optional, and a `pqsig` by a
+    /// key of an algorithm not listed here is `unsupported` (§10.2). Default: all four.
+    pub hot_algs: BTreeSet<Alg>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { kind_key_state: DEFAULT_KIND_KEY_STATE, sunset: BTreeMap::new() }
+        Config {
+            kind_key_state: DEFAULT_KIND_KEY_STATE,
+            sunset: BTreeMap::new(),
+            hot_algs: crate::alg::HOT_ALGS.iter().copied().collect(),
+        }
     }
 }

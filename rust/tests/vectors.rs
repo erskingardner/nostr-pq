@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 fn load(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vectors").join(name);
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(v["spec_version"], "0.3", "{name}: vectors are for a different spec version");
+    assert_eq!(v["spec_version"], "0.4", "{name}: vectors are for a different spec version");
     v
 }
 fn arr(v: &Value) -> &Vec<Value> {
@@ -128,7 +128,7 @@ fn derivation() {
         let alg = Alg::from_id(st(&c["alg"])).unwrap();
         let secret = unhex32(st(&c["secret"]));
         let pk = match alg {
-            Alg::MlDsa44 => MlDsaKey::from_xi(&secret).public(),
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => MlDsaKey::from_xi(alg, &secret).public(),
             _ => xonly(&schnorr_keypair(&secret).unwrap()).to_vec(),
         };
         assert_eq!(hx(&pk), st(&c["pk"]));

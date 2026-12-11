@@ -81,7 +81,7 @@ pub extern "C" fn setup() {
     let seed = [7u8; 32];
     let msg = message(Purpose::Hot, Alg::MlDsa44, Some(&[0; 8]), &[7; 32]);
     let root = root_key(&seed, 0);
-    let ml = MlDsaKey::from_xi(&seed);
+    let ml = MlDsaKey::from_xi(Alg::MlDsa44, &seed);
     let kp = schnorr_keypair(&seed).unwrap();
     let s128 = slh128_key(7);
     let fx = Fixture {
@@ -133,7 +133,7 @@ pub extern "C" fn slh128_verify() -> i32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_keygen() -> i32 {
-    std::hint::black_box(MlDsaKey::from_xi(&[9; 32]));
+    std::hint::black_box(MlDsaKey::from_xi(Alg::MlDsa44, &[9; 32]));
     1
 }
 #[unsafe(no_mangle)]
@@ -142,7 +142,7 @@ pub extern "C" fn ml_sign() -> i32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_verify() -> i32 {
-    with(|f| ml_dsa_verify(&f.ml_pk, &f.msg, &f.ml_sig)) as i32
+    with(|f| ml_dsa_verify(Alg::MlDsa44, &f.ml_pk, &f.msg, &f.ml_sig)) as i32
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn schnorr_verify() -> i32 {

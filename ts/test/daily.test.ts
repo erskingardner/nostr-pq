@@ -1,7 +1,7 @@
 // vectors/daily.json (§9.3, §10)
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromHex, hotKeyFromSecret, MLDSA44, signDaily, Verifier, type Event } from '../src/index.ts';
+import { fromHex, hotKeyFromSecret, signDaily, Verifier, type Event } from '../src/index.ts';
 import { buildKeyState, caseEvent, loadVectors, nip01, toConfig } from './helpers.ts';
 
 const v = loadVectors('daily.json');
@@ -24,7 +24,7 @@ describe('daily.json', () => {
           carrierSecret: fromHex(c.signers.carrier_secret),
           createdAt: e.created_at, kind: e.kind, content: e.content,
           tags: e.tags.filter((t: string[]) => t[0] !== 'pqsig'),
-          pq: c.signers.pq_secret ? hotKeyFromSecret(MLDSA44, fromHex(c.signers.pq_secret)) : null,
+          pq: c.signers.pq_secret ? hotKeyFromSecret(c.signers.pq_alg, fromHex(c.signers.pq_secret)) : null,
           rand: 'deterministic',
         });
         assert.deepEqual(nip01(rebuilt), e, 'honest event does not rebuild');

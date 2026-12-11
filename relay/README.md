@@ -6,8 +6,13 @@ on stdin, one verdict per line on stdout, one request at a time from the relay's
 thread. So one binary serves both.
 
 ```text
-pq-policy [--state FILE] [--kind N] [--require-known-state] [--sunset ALG=UNIX_TIME]...
+pq-policy [--state FILE] [--kind N] [--require-known-state] [--reject-unsupported]
+          [--hot-algs ALG,...] [--sunset ALG=UNIX_TIME]...
 ```
+
+`--hot-algs` lists the hot algorithms whose signatures the plugin verifies. The default is all
+four; `schnorr-secp256k1` and `ml-dsa-44` are always included, so `--hot-algs ml-dsa-65` means
+"not ML-DSA-87". Key-states with any of the four are accepted either way.
 
 | Input | Verdict | Message |
 | --- | --- | --- |
@@ -20,11 +25,14 @@ pq-policy [--state FILE] [--kind N] [--require-known-state] [--sunset ALG=UNIX_T
 | daily event `unverified` | reject (R6) | `blocked: pq unverified` |
 | `valid`, `valid_historical` | accept (R7) | |
 | `need_state` | accept, or reject with `--require-known-state` (R8) | `blocked: pq key-state unknown to this relay` |
+| `unsupported` (a `pqsig` by an algorithm outside `--hot-algs`) | accept, or reject with `--reject-unsupported` (R8) | `blocked: pq signature algorithm not supported by this relay` |
 | `not_pq` | accept (R9) | |
 
 - **Clock:** `now` is the request's `receivedAt`, the relay's clock.
 - **No anchors:** the relay has no history oracle (§10.3), so an event by a revoked key, or by a
-  classical key past sunset, is always `unverified` and rejected.
+  classical key past sunset, is always `unverified` and rejected. After the sunset it also
+  can't confirm a home binding (§10.1 rule 2), so untagged events from home keys are `not_pq`
+  and accepted.
 - **State across restarts:** without `--state`, a restart forgets every identity. With it, the
   plugin appends each key-state that changed its view (accepted ones, and forks, which taint an
   epoch) and replays the file on start.
@@ -38,8 +46,10 @@ key-state per `(pubkey, kind)`.
 ## Size floor (R10)
 
 A key-state is about 42 KB, almost all of it the SLH-DSA `rootsig`. With 30 ML-DSA-44 hot keys
-it is roughly 95 KB (estimated; `bench/` will measure), and the largest one the limits allow is about 960 KB. A relay claiming
-support MUST accept events of at least 1 MiB (wire R10).
+it is 96 KB, and with 512 (the limit) 958 KB. A relay claiming support MUST accept events of at
+least 1 MiB (wire R10). That is a relay requirement, not a size cap: a state with hundreds of
+ML-DSA-65 or -87 keys is valid and can reach 1.83 MB (measured in
+[`bench/RESULTS.md`](../bench/RESULTS.md)).
 
 | Relay | Default max event | Default max WebSocket message | Setting used here |
 | --- | --- | --- | --- |

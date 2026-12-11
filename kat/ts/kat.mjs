@@ -2,7 +2,7 @@
 // Data comes from kat/data/ (see kat/data/SOURCES.json). Run with `node kat.mjs`.
 import { readFileSync } from 'node:fs';
 import { slh_dsa_sha2_256s } from '@noble/post-quantum/slh-dsa.js';
-import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
+import { ml_dsa44, ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
 import { schnorr } from '@noble/curves/secp256k1.js';
@@ -83,22 +83,24 @@ tally('ML-KEM-768', (check) => {
   }
 });
 
-tally('ML-DSA-44', (check) => {
-  const d = load('ml-dsa-44.json');
-  for (const [, v] of tests(d.keyGen)) {
-    const { publicKey, secretKey } = ml_dsa44.keygen(hx(v.seed));
-    check(eq(publicKey, v.pk) && eq(secretKey, v.sk), `keyGen ${v.tcId}`);
-  }
-  for (const [g, v] of tests(d.sigGen)) {
-    const extraEntropy = g.deterministic ? false : hx(v.rnd);
-    const sig = ml_dsa44.sign(hx(v.message), hx(v.sk), { context: hx(v.context), extraEntropy });
-    check(eq(sig, v.signature), `sigGen ${v.tcId}`);
-  }
-  for (const [, v] of tests(d.sigVer)) {
-    const ok = attempt(() => ml_dsa44.verify(hx(v.signature), hx(v.message), hx(v.pk), { context: hx(v.context) }));
-    check(ok === v.testPassed, `sigVer ${v.tcId} (${v.reason})`);
-  }
-});
+for (const [level, ml_dsa] of [['44', ml_dsa44], ['65', ml_dsa65], ['87', ml_dsa87]]) {
+  tally(`ML-DSA-${level}`, (check) => {
+    const d = load(`ml-dsa-${level}.json`);
+    for (const [, v] of tests(d.keyGen)) {
+      const { publicKey, secretKey } = ml_dsa.keygen(hx(v.seed));
+      check(eq(publicKey, v.pk) && eq(secretKey, v.sk), `keyGen ${v.tcId}`);
+    }
+    for (const [g, v] of tests(d.sigGen)) {
+      const extraEntropy = g.deterministic ? false : hx(v.rnd);
+      const sig = ml_dsa.sign(hx(v.message), hx(v.sk), { context: hx(v.context), extraEntropy });
+      check(eq(sig, v.signature), `sigGen ${v.tcId}`);
+    }
+    for (const [, v] of tests(d.sigVer)) {
+      const ok = attempt(() => ml_dsa.verify(hx(v.signature), hx(v.message), hx(v.pk), { context: hx(v.context) }));
+      check(ok === v.testPassed, `sigVer ${v.tcId} (${v.reason})`);
+    }
+  });
+}
 
 tally('SLH-DSA-SHA2-256s', (check) => {
   const d = load('slh-dsa-sha2-256s.json');

@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const SPEC_VERSION: &str = "0.3";
+const SPEC_VERSION: &str = "0.4";
 const T0: u64 = 1_800_000_000; // 2027-01-15T08:00:00Z
 const DAY: u64 = 86_400;
 const DET: Randomness = Randomness::Deterministic;
@@ -52,7 +52,7 @@ fn tag(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|p| p.to_string()).collect()
 }
 
-/// Schnorr hot key secrets `S_i` and ML-DSA-44 seeds `M_i`.
+/// Schnorr hot key secrets `S_i`, ML-DSA-44 seeds `M_i`, and ML-DSA-65 / -87 seeds.
 fn sk_s(i: u32) -> [u8; 32] {
     test_bytes("schnorr", i)
 }
@@ -60,7 +60,11 @@ fn xi_m(i: u32) -> [u8; 32] {
     test_bytes("ml-dsa", i)
 }
 fn mldsa_pk(i: u32) -> Vec<u8> {
-    MlDsaKey::from_xi(&xi_m(i)).public()
+    MlDsaKey::from_xi(Alg::MlDsa44, &xi_m(i)).public()
+}
+/// The seed of the `i`-th test key of an ML-DSA parameter set.
+fn xi_p(alg: Alg, i: u32) -> [u8; 32] {
+    if alg == Alg::MlDsa44 { xi_m(i) } else { test_bytes(alg.id(), i) }
 }
 /// The first `test_bytes(label, k)` that is not an x-coordinate on secp256k1.
 fn off_curve(label: &str) -> [u8; 32] {
@@ -348,6 +352,10 @@ fn derivation(ids: &Ids) -> Value {
         let pk = mldsa_pk(i);
         json!({ "alg": "ml-dsa-44", "secret": hx(&xi_m(i)), "pk": hx(&pk), "key_id": hx(&key_id(Alg::MlDsa44, &pk)) })
     }));
+    hot.extend([Alg::MlDsa65, Alg::MlDsa87].into_iter().map(|alg| {
+        let pk = MlDsaKey::from_xi(alg, &xi_p(alg, 0)).public();
+        json!({ "alg": alg.id(), "secret": hx(&xi_p(alg, 0)), "pk": hx(&pk), "key_id": hx(&key_id(alg, &pk)) })
+    }));
     json!({ "mnemonic": mnemonics, "derive": derives, "root": roots, "kem": kems, "host": hosts, "hot": hot })
 }
 
@@ -400,6 +408,13 @@ fn schnorr(i: u32, status: &str, time: Option<u64>) -> HotInput {
 }
 fn mldsa(i: u32, status: &str, time: Option<u64>) -> HotInput {
     hot(Alg::MlDsa44, xi_m(i), status, time)
+}
+fn pq_hot(alg: Alg, i: u32, status: &str, time: Option<u64>) -> HotInput {
+    hot(alg, xi_p(alg, i), status, time)
+}
+/// A verifier that implements only the required hot algorithms (§2).
+fn cfg_required_only() -> Config {
+    Config { hot_algs: [Alg::SchnorrSecp256k1, Alg::MlDsa44].into(), ..cfg_default() }
 }
 
 /// A state input for identity `id`, published under its home by default.
@@ -529,6 +544,29 @@ fn keystate_valid(ids: &Ids) -> Value {
         "active classical key in a state created before a configured sunset",
         a_input(ids, 2, T0, vec![schnorr(0, "active", Some(T0 + 29 * DAY))]),
         sunset,
+    ));
+    let pq_levels = a_input(
+        ids,
+        7,
+        T0,
+        vec![
+            schnorr(0, "active", Some(T0 + 180 * DAY)),
+            mldsa(0, "active", None),
+            pq_hot(Alg::MlDsa65, 0, "active", None),
+            pq_hot(Alg::MlDsa87, 0, "active", Some(T0 + 365 * DAY)),
+        ],
+    );
+    cases.push((
+        "ml-dsa-65-87",
+        "optional hot algorithms ml-dsa-65 and ml-dsa-87 next to ml-dsa-44",
+        pq_levels.clone(),
+        cfg_default(),
+    ));
+    cases.push((
+        "ml-dsa-65-87-not-implemented",
+        "the same state, accepted by a verifier that implements only the required hot algorithms",
+        pq_levels,
+        cfg_required_only(),
     ));
     let custom = Config { kind_key_state: 30203, ..cfg_default() };
     cases.push((
@@ -932,14 +970,26 @@ fn keystate_invalid(ids: &Ids) -> Value {
         }),
     );
     n.add(
-        "hot-alg-reserved",
+        "hot-alg-unknown",
         UnsupportedAlg,
         &cfg,
         &b.with_tags(|t| {
             let i = idx(t, "hot");
-            t[i][1] = s("ml-dsa-65");
+            t[i][1] = s("falcon-512");
         }),
     );
+    // An ML-DSA-44 key labelled as an optional parameter set: the pk has the wrong length.
+    for (name, alg) in [("hot-ml-dsa-65-pk-length", "ml-dsa-65"), ("hot-ml-dsa-87-pk-length", "ml-dsa-87")] {
+        n.add(
+            name,
+            BadEncoding,
+            &cfg,
+            &b.with_tags(|t| {
+                let i = hot_idx(t, &mldsa_pk(0));
+                t[i][1] = s(alg);
+            }),
+        );
+    }
     n.add(
         "kem-alg-unknown",
         UnsupportedAlg,
@@ -1575,6 +1625,16 @@ fn daily(ids: &Ids) -> Value {
     d0_moved.hot.push(hot(Alg::SchnorrSecp256k1, new_home, "active", Some(T0 + 90 * DAY)));
     let mut d0_moved_home = d0_moved.clone();
     d0_moved_home.host_secret = hx(&new_home);
+    // The next state adds ML-DSA-65 and ML-DSA-87 keys (optional algorithms), under home.
+    let mut d0_levels = d0.clone();
+    d0_levels.seq = 2;
+    d0_levels.created_at = T0 + DAY;
+    d0_levels.hot.push(pq_hot(Alg::MlDsa65, 0, "active", None));
+    d0_levels.hot.push(pq_hot(Alg::MlDsa87, 0, "active", None));
+    // After a secp256k1 break: identity C (whose pq_id sorts before A's) names A's home S0 as
+    // home, revokes it, and publishes under S0 with a forged signature (here: S0's test key).
+    assert!(ids.c.chain.pq_id < a.chain.pq_id, "the forger's pq_id must win the tie-break");
+    let forged = input(&ids.c, 0, 1, T0 + 2 * DAY, sk_s(0), vec![schnorr(0, "revoked", Some(T0 - DAY))]);
     let mut states: BTreeMap<&str, Event> = BTreeMap::new();
     let named = [
         ("A", &d0, &a.chain),
@@ -1590,6 +1650,8 @@ fn daily(ids: &Ids) -> Value {
         ("A-unrevokes-S2", &d0_unrevoke, &a.chain),
         ("A-home-moved-mirror", &d0_moved, &a.chain),
         ("A-home-moved", &d0_moved_home, &a.chain),
+        ("A-ml-dsa-65-87", &d0_levels, &a.chain),
+        ("C-forged-S0-home", &forged, &ids.c.chain),
     ];
     for (name, input, chain) in named {
         states.insert(name, input.build_with(chain, &cfg_default()));
@@ -1597,9 +1659,16 @@ fn daily(ids: &Ids) -> Value {
 
     let content = s("gm ☕ \"pq\"\n");
     let honest = |carrier: [u8; 32], created_at: u64, tags: Tags, pq: Option<u32>| -> (Event, DailySigners) {
-        let mk = pq.map(|i| MlDsaKey::from_xi(&xi_m(i)));
+        let mk = pq.map(|i| MlDsaKey::from_xi(Alg::MlDsa44, &xi_m(i)));
         let ev = sign_daily(&kp(&carrier), created_at, 1, tags, content.clone(), mk.as_ref(), DET);
-        (ev, DailySigners { carrier_secret: hx(&carrier), pq_secret: pq.map(|i| hx(&xi_m(i))) })
+        let pq_alg = pq.map(|_| Alg::MlDsa44.id().to_string());
+        (ev, DailySigners { carrier_secret: hx(&carrier), pq_alg, pq_secret: pq.map(|i| hx(&xi_m(i))) })
+    };
+    let honest_pq = |carrier: [u8; 32], tags: Tags, alg: Alg| -> (Event, DailySigners) {
+        let mk = MlDsaKey::from_xi(alg, &xi_p(alg, 0));
+        let ev = sign_daily(&kp(&carrier), T0 + DAY + 3600, 1, tags, content.clone(), Some(&mk), DET);
+        let sg = DailySigners { carrier_secret: hx(&carrier), pq_alg: Some(alg.id().into()), pq_secret: Some(hx(&xi_p(alg, 0))) };
+        (ev, sg)
     };
     let resign = |mut ev: Event, carrier: [u8; 32]| {
         ev.resign(&kp(&carrier), DET);
@@ -1695,6 +1764,37 @@ fn daily(ids: &Ids) -> Value {
         carrier,
     );
     push("pqsig-names-classical-key", &c, now, &["A"], &[], e, None, "invalid:pqsig_key_classical", false, false);
+
+    // Optional algorithms (§2): verified when implemented, `unsupported` otherwise.
+    let levels = &["A", "A-ml-dsa-65-87"];
+    let later = T0 + 2 * DAY;
+    let limited = cfg_required_only();
+    let wrong_len = |mut ev: Event| {
+        let l = ev.tags.len() - 1;
+        ev.tags[l][2] = b64(&[1u8; 2420]); // an ML-DSA-44-sized signature
+        resign(ev, carrier)
+    };
+    let (e65, g65) = honest_pq(carrier, vec![pq_tag()], Alg::MlDsa65);
+    let (e87, g87) = honest_pq(carrier, vec![pq_tag()], Alg::MlDsa87);
+    push("pqsig-ml-dsa-65", &c, later, levels, &[], e65.clone(), Some(g65.clone()), "valid", false, false);
+    push("pqsig-ml-dsa-87", &c, later, levels, &[], e87.clone(), Some(g87.clone()), "valid", false, false);
+    push("pqsig-ml-dsa-87-not-implemented", &limited, later, levels, &[], e87.clone(), Some(g87), "unsupported", false, false);
+    let (e, g) = honest_pq(carrier, vec![pq_tag(), tag(&["ks", "0", "3"])], Alg::MlDsa65);
+    push("pqsig-ml-dsa-65-not-implemented-stale", &limited, later, levels, &[], e, Some(g), "unsupported", true, false);
+    push("pqsig-ml-dsa-65-wrong-length", &c, later, levels, &[], wrong_len(e65), None, "invalid:bad_pqsig", false, false);
+    push("pqsig-ml-dsa-87-wrong-length", &c, later, levels, &[], wrong_len(e87.clone()), None, "invalid:bad_pqsig", false, false);
+    push(
+        "order-not-implemented-before-length",
+        &limited,
+        later,
+        levels,
+        &[],
+        wrong_len(e87),
+        None,
+        "unsupported",
+        false,
+        false,
+    );
     let e = resign(
         {
             let mut e = pq_fresh.clone();
@@ -1843,6 +1943,95 @@ fn daily(ids: &Ids) -> Value {
     push("before-sunset", &sunset, T0 + 10 * DAY, &["A"], &[], sn, Some(sg), "valid", false, false);
     let (e, sg) = honest(sk_s(0), T0 + 30 * DAY, vec![pq_tag()], None);
     push("created-at-sunset", &sunset, T0 + 40 * DAY, &["A"], &[], e, Some(sg), "invalid:after_key_end", false, false);
+
+    // Rule 2 after the sunset: the home copy must be anchored before the sunset (§10.1).
+    // `u` is S0's untagged note; S0's T_end is the sunset (T0 + 30 days), so after it the note
+    // itself needs an anchor too (step 5).
+    let (u, ug) = honest(sk_s(0), T0 + 3600, vec![], None);
+    let after = T0 + 40 * DAY;
+    let (st, u_anchor) = (&states, (&u, T0 + 7200));
+    let early = |name: &str| (&st[name], T0 + DAY);
+    let mut post = |name: &'static str, now: u64, keys: &[&'static str], anchors: &[(&Event, u64)], expect: &'static str| {
+        push(name, &sunset, now, keys, anchors, u.clone(), Some(ug.clone()), expect, false, false)
+    };
+    post("post-sunset-home-anchored", after, &["A"], &[early("A"), u_anchor], "valid_historical");
+    post("post-sunset-home-anchored-note-unanchored", after, &["A"], &[early("A")], "unverified");
+    post("post-sunset-home-not-anchored", after, &["A"], &[u_anchor], "not_pq");
+    post(
+        "post-sunset-home-anchored-at-sunset",
+        after,
+        &["A"],
+        &[(&st["A"], T0 + 30 * DAY), u_anchor],
+        "not_pq",
+    );
+    post("post-sunset-mirror-anchored", after, &["A", "A-mirror"], &[early("A-mirror"), u_anchor], "not_pq");
+    post(
+        "post-sunset-older-home-copy-anchored",
+        after,
+        &["A", "A-home-retired"],
+        &[early("A"), u_anchor],
+        "valid_historical",
+    );
+    post(
+        "post-sunset-forged-home-copy",
+        after,
+        &["A", "C-forged-S0-home"],
+        &[early("A"), u_anchor],
+        "valid_historical",
+    );
+    post("post-sunset-forged-home-copy-only", after, &["C-forged-S0-home"], &[u_anchor], "not_pq");
+    // Before the sunset the anchor isn't needed, and the v0.3 rules apply unchanged: the
+    // forged copy is the home key's consent, and the smallest pq_id wins.
+    post("pre-sunset-home-not-anchored", T0 + 10 * DAY, &["A"], &[], "valid");
+    post(
+        "pre-sunset-forged-home-copy",
+        T0 + 10 * DAY,
+        &["A", "C-forged-S0-home"],
+        &[early("A")],
+        "invalid:after_key_end",
+    );
+    // The anchored copy arrives after a newer state, so S3 ignores it; it still counts.
+    post(
+        "post-sunset-older-home-copy-offered-late",
+        after,
+        &["A-ml-dsa-65-87", "A"],
+        &[early("A"), u_anchor],
+        "valid_historical",
+    );
+    // `now` exactly at the sunset: the anchor is already required.
+    post("at-sunset-home-not-anchored", T0 + 30 * DAY, &["A"], &[u_anchor], "not_pq");
+    // A sunset configured for a PQ algorithm is ignored: no anchor needed.
+    let mut pq_sunset = cfg_default();
+    pq_sunset.sunset.insert(Alg::MlDsa44, T0 + 5 * DAY);
+    push("pq-sunset-ignored-for-home-binding", &pq_sunset, T0 + 10 * DAY, &["A"], &[], u.clone(), Some(ug.clone()), "valid", false, false);
+    // Home moved to a new key. Only a copy under the key that signed the event counts, so the
+    // old home's anchored copy doesn't bind the new home's events.
+    let (mv, mvg) = honest(new_home, T0 + DAY + 3600, vec![], None);
+    let mv_anchor = (&mv, T0 + DAY + 7200);
+    push(
+        "post-sunset-moved-home-not-anchored",
+        &sunset,
+        after,
+        &["A", "A-home-moved"],
+        &[early("A"), mv_anchor],
+        mv.clone(),
+        Some(mvg.clone()),
+        "not_pq",
+        false,
+        false,
+    );
+    push(
+        "post-sunset-moved-home-anchored",
+        &sunset,
+        after,
+        &["A", "A-home-moved"],
+        &[(&states["A-home-moved"], T0 + 2 * DAY), mv_anchor],
+        mv.clone(),
+        Some(mvg),
+        "valid_historical",
+        false,
+        false,
+    );
     let (e, sg) = honest(carrier, T0 - 11 * DAY, vec![pq_tag()], Some(1));
     push("pq-retired-unanchored", &c, now, &["A"], &[], e, Some(sg), "valid_historical", false, false);
     let (e, sg) = honest(carrier, T0 - 6 * DAY, vec![pq_tag()], Some(2));

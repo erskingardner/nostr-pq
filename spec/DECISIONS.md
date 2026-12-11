@@ -88,7 +88,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   immutable (`chain_conflict`).
 - **Why:** under A and B, `next_j` for `j ≥ 1` is only as safe as `Root_j`. A thief holding
   `Root_j` could commit to a root of their own and win the next rotation for any verifier that
-  hadn't cached the old commitment (feedback F-001). With a chain, every standby is fixed by
+  hadn't cached the old commitment (F-001, now in XX.md). With a chain, every standby is fixed by
   `pq_id`, so holding the current root never lets anyone redirect a rotation. It also removes
   all receipt signatures: a state's size barely grows with its epoch (~120 B per rotation
   instead of ~40 KB), so every epoch fits strfry's 64 KiB default.
@@ -118,7 +118,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Why:** canonical placement, and simple "pqsig stripped or moved" negative tests. The
   transcript strips them wherever they are, so position is purely a canonicality rule. A
   key-state can't carry `pqsig`, because `rootsig` already makes it PQ-authenticated
-  (feedback F-011).
+  (F-011, now in XX.md).
 
 ### D-016 · One home copy named in the state; mirrors optional (v0.2)
 - **Picked:** the key-state carries `["home", <x-only pubkey>]` under the root signature. The
@@ -134,8 +134,8 @@ Section 2 logs disagreements found while building the second implementation (M3)
   learns where the canonical one is, and a home key thief can't redirect it. Home has no
   signing authority. No new indexed tag (whose letter could collide with other NIPs).
 - **Cost:** the jump from "old npub" to "new `pq_id`" is a little odd for existing users, but
-  manageable (author, 2026-12-10). `Host_k` adds a third derivation purpose, which contradicts
-  XX's "only two purposes" (feedback F-020). In Phase 3, home becomes `pq_id` itself.
+  manageable (author, 2026-12-10). `Host_k` adds a third derivation purpose; XX.md now lists it
+  in its `derive()` table (F-020). In Phase 3, home becomes `pq_id` itself.
 
 ### D-017 · `pqsig` events use a carrier key with no authority; no fallback to Schnorr
 - **Why:** in Phases 1–2 every event needs a valid secp256k1 outer signature for legacy relays,
@@ -246,7 +246,9 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Alternatives:** design to strfry's 64 KiB default; XX's "≥ 2 MiB" target.
 - **Why:** author's call (2026-12-10). 1 MiB covers the largest key-state the limits allow
   (~960 KB) with no special cases, and wok already defaults to it. strfry operators change one
-  config value. The design still fits typical accounts under 64 KiB.
+  config value. The design still fits typical accounts under 64 KiB. *(v0.4, D-039: the floor
+  is a relay requirement only. Key-states have no size cap, and states with many ML-DSA-65 or
+  -87 keys can exceed it.)*
 
 ### D-035 · Clarifications made while writing the reference (M2)
 None of these was a design question; each is the simplest reading that two implementations
@@ -311,6 +313,74 @@ After M3, with both implementations written, five simplifications (author, 2026-
   compare notes, and the `order-*` vectors still pin the recommended order. JSON parsing is
   NIP-01's business; this spec shouldn't make a relay that accepts `"kind": 1.0e0` everywhere
   else non-conforming here.
+
+### D-038 · Optional hot algorithms ML-DSA-65 and ML-DSA-87; daily outcome `unsupported` (v0.4)
+- **Picked** (XX.md):
+  - `ml-dsa-65` and `ml-dsa-87` join the hot algorithms, FIPS 204 pure mode with context `CTX`,
+    keygen `KeyGen_internal(ξ)` like ML-DSA-44. Schnorr and ML-DSA-44 stay required, and
+    `hot_min` stays `ml-dsa-44`.
+  - Every verifier accepts all four in key-states. Parsing a key-state needs only the key length,
+    so §9.1 never depends on which algorithms a verifier can verify.
+  - A verifier setting `hot_algs` lists the algorithms whose signatures it can verify (default
+    all four; Schnorr and ML-DSA-44 always). In §10.2 a `pqsig` that names a key of an algorithm
+    outside `hot_algs` gives `unsupported`. The check sits after `unknown_key_id` and
+    `pqsig_key_classical`, and before the signature-length check, so a verifier never needs the
+    lengths of an algorithm it hasn't implemented. The `stale` / `tainted` flags are reported as
+    for any other outcome once the identity is known.
+  - Relays accept `unsupported` by default (R8), since another relay or client may verify it;
+    `pq-policy --reject-unsupported` is the stricter option.
+- **Alternatives:** (A) a verifier that lacks the algorithm rejects the key-state, which splits
+  identities by client; (B) report `unverified`, which already means "missing history" and
+  would mix two causes; (C) check the length first, which needs per-algorithm tables in every
+  verifier.
+- **Why:** optional algorithms must not fork the view of an identity, so key-states stay
+  universal and only the daily signature check can be skipped, visibly. Both libraries already
+  implement all three ML-DSA levels; ACVP KATs for 65 and 87 were added to `kat/`.
+- **Cost:** a new outcome for clients to display, and vectors for both settings.
+
+### D-039 · No size cap on key-states; the 1 MiB floor binds relays only (v0.4)
+- **Picked** (XX.md): a key-state is valid at any size within `MAX_HOT_KEYS` (512) and the
+  other value bounds. `MIN_RELAY_EVENT_SIZE` (R10) is what a relay claiming support must accept,
+  not a validity rule. 512 ML-DSA-87 keys at epoch 16 come to 1,829,995 bytes (measured).
+- **Alternatives:** (A) cap a key-state at 1 MiB, which makes validity depend on serialization
+  details and forbids states some owners can legitimately build; (B) lower `MAX_HOT_KEYS` per
+  algorithm so every state fits 1 MiB.
+- **Why:** a size cap adds a check that only bites in extreme cases, while a relay limit
+  already bounds what gets stored. An owner who needs hundreds of ML-DSA-87 devices can find
+  relays that accept the size.
+- **Cost:** a valid state may not propagate on relays that implement just the floor.
+
+### D-040 · After the sunset, a home binding needs a home copy anchored before the sunset (v0.4)
+- **Picked** (XX.md): after `sunset[schnorr-secp256k1]`, §10.1 rule 2 binds an untagged event
+  with author `H` to identity `X` only if, besides the v0.3 conditions, the verifier has a
+  §9.1-valid key-state `S` of `X`, of any `(e, seq)`, with `S.pubkey == H`, `S.home == H`, and
+  `anchored_before(S, sunset)` (strictly before). The tracker therefore keeps every valid home
+  copy of `X` it sees, whatever S2–S5 decide about it. Only identities meeting every condition
+  enter the smallest-`pq_id` tie-break. Before the sunset nothing changes. Producers SHOULD
+  OpenTimestamps the home copy at genesis (§12); how verifiers find attestations is open (§14).
+- **Alternatives:** (A) require the anchor on the current state, which would force every
+  owner to re-anchor after every change and to finish before the sunset; (B) accept an anchor
+  at the sunset second (`≤`), which admits a forgery dated exactly at the sunset; (C) no anchor
+  (v0.3), under which someone who breaks secp256k1 can publish their own state naming a
+  victim's npub as home, sign it as that npub, and claim the victim's notes, winning the
+  tie-break if their `pq_id` sorts first.
+- **Why:** the home key's signature is the consent in rule 2, and after a break it proves
+  nothing unless it provably predates the break. Any earlier home copy shows that consent, and
+  one anchor at genesis covers all later states with the same home.
+- **Cost:** verifiers need the anchor oracle (§10.3) for key-states too, and the tracker keeps
+  extra copies, each about 42 KB. A verifier MAY discard the rest once one copy under a home key
+  is known to be anchored (wire §9.2, after M3-025).
+
+### D-041 · Retired hot entries SHOULD stay; dropping one un-attributes its events (v0.4)
+- **Picked** (XX.md): owners SHOULD keep `retired` entries. A state that drops one is still
+  valid. Its consequences, more precise than XX.md's single `not_authorized`: a `pqsig` event
+  naming the dropped key gives `unknown_key_id`, a Schnorr event tagged with `pq_id` gives
+  `not_authorized`, and an untagged event from a dropped home key gives `not_pq`.
+- **Alternatives:** (A) forbid dropping (a new S-check across states), which grows states
+  forever; (B) keep a tombstone with only the `key_id`.
+- **Why:** owners who really need the space can drop old keys, and the cost (old events lose
+  attribution) falls only on them. No new check or code.
+- **Cost:** none for verifiers; an owner who drops a key may lose history they wanted.
 
 ## 2. Implementation disagreements (M3)
 
@@ -680,3 +750,62 @@ None of these entries changes bytes on the wire, so none bumps the spec version 
   - the home-move counterpart: `A-home-moved-mirror`'s state published under its new home.
 - **Resolution (v0.3):** new daily cases `moved-home-copy` (key-state `A-home-moved`) and
   `newer-home-copy-after-mirror`. The carry-only mutation now fails in the reference.
+
+### M3-024 · v0.4 post-sunset home binding: mutations the vectors don't catch
+- **Implemented (`ts/`):** as written (§9.2 home copies, §10.1 rule 2 after the sunset, D-040).
+  Every §9.1-valid candidate with `pubkey == its own home` is kept per identity (deduplicated by
+  event `id`), whatever S2–S5 decide. After `sunset[schnorr-secp256k1]` (`now ≥ sunset`), rule 2
+  also needs a kept copy with `pubkey == E.pubkey` and `anchored_before(copy, sunset)`. The
+  anchor condition filters candidates *before* the smallest-`pq_id` tie-break.
+- **Caught:** `≤` instead of `<`, rule off entirely, tie-break before the filter, keeping only the
+  current home copy. For `hot_algs`: ignoring it, checking it after the length check, dropping
+  the flags on `unsupported`, and letting it affect key-state validity.
+- **Survived (all vectors pass):**
+  1. **Any anchored home copy of `X` counts, whatever its `pubkey`.** This one matters. Mallory
+     anchors a home copy of her own identity `M`, under her own home, before the sunset. After
+     the sunset (secp256k1 presumed broken), she publishes a newer state of `M` naming victim
+     `V` as home and as a Schnorr hot key, under `V` with a forged outer sig (`home_seen`). An
+     implementation with this bug attributes `V`'s untagged notes to `M`. The spec text is
+     clear ("published under `E.pubkey`"); only the vectors miss it.
+     **Suggest:** a moved-home case. `A`'s old-home copy is anchored, the current state names a
+     new home with no anchored copy, and an untagged new-home event after the sunset expects
+     `not_pq`.
+  2. **Home copies kept only on `accepted`.** No case has the only anchored home copy arrive as
+     `ignored_downgrade`, `fork` or `revocation_dropped`. **Suggest:** offer `A-home-retired`,
+     then `A` with `A`'s id anchored (a downgrade), expecting `valid_historical`.
+  3. **Any copy kept, not only `pubkey == its own home`.** This differs only for an old-state copy
+     published under the key that a *later* state names as home. Untested, and low priority.
+  4. **`now > sunset` instead of `≥`.** No case has `now == sunset`. Low priority.
+  5. **The rule triggered by any configured sunset** (e.g. one for `ml-dsa-44`). `pq-sunset-ignored`
+     uses a tagged `pqsig` event. **Suggest:** an untagged home event with only a PQ sunset
+     configured and no anchors, expecting `valid`.
+- **Kind:** vector gaps. **Changed:** nothing.
+- **Resolved (2026-12-11):** five daily vectors added (95 cases):
+  `post-sunset-moved-home-not-anchored` and `-anchored` (survivor 1; checked by planting the
+  mutation in Rust, which then fails it), `post-sunset-older-home-copy-offered-late` (2),
+  `at-sunset-home-not-anchored` (4) and `pq-sunset-ignored-for-home-binding` (5). Survivor 3 is
+  left untested: keeping extra copies can only matter for a copy under a key that a later state
+  names as home, and rule 2 still requires `pubkey == E.pubkey` and an anchor of that copy.
+
+### M3-025 · v0.4 underspecified points (minor)
+- **Storing home copies.** "Keeps every §9.1-valid home copy, whatever S2–S5 decide" sets no
+  bound, and each copy is about 42 KB. Hedged re-signing by the owner, or a root-plus-home thief
+  producing forks, adds a distinct copy every time.
+  - **Suggest:** "MAY discard a home copy once another kept copy with the same `home` is known
+    to be anchored before the sunset, and MAY keep only a digest of copies it can't anchor".
+  - Also note that the post-sunset check queries the oracle once per kept copy for every
+    untagged event. `ts/` does that naively; a verifier would cache "this home is anchored
+    before the sunset" per (identity, home).
+- **`hot_algs` without the required two.** §2 says it "always includes" `schnorr-secp256k1` and
+  `ml-dsa-44` but not what a verifier does with a config that omits them. `ts/` refuses the
+  config: `new Verifier` throws.
+- **`hot_algs` and `pqsig_key_classical`.** For a `pqsig` naming a Schnorr key, the classical
+  check comes first, so a config without Schnorr verification could never reach `unsupported`
+  for it. That is consistent with the order, but worth one sentence if `hot_algs` ever becomes
+  more flexible.
+- **Kind:** spec gaps (minor). **Changed:** nothing.
+- **Resolved (2026-12-11), wording only:** wire §2 now says a `hot_algs` without the required two
+  is a configuration error that implementations MAY refuse (`ts/` does). Wire §9.2 lets a verifier
+  discard the other copies under a home key once one is known to be anchored, and cache that per
+  `(pq_id, home)`. The `pqsig_key_classical` point needs nothing while `hot_algs` always holds
+  Schnorr.

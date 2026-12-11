@@ -22,7 +22,7 @@ fn hedged_signatures_verify() {
     let cfg = Config::default();
     let chain = Chain::new(&[1u8; 32], None, 2);
     let home = schnorr_keypair(&[2u8; 32]).unwrap();
-    let ml = MlDsaKey::from_xi(&[3u8; 32]);
+    let ml = MlDsaKey::from_xi(nostr_pq::Alg::MlDsa44, &[3u8; 32]);
     let mut state = chain.state(0, 0, xonly(&home));
     state.hot = vec![
         HotKey {

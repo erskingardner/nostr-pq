@@ -8,7 +8,7 @@ and by running upstream known-answer tests (`kat/`), not taken from READMEs.
 | Primitive | Rust (reference) | TypeScript (second impl) |
 | --- | --- | --- |
 | SLH-DSA-SHA2-256s | `slh-dsa =0.2.0` (RustCrypto) | `@noble/post-quantum 0.8.0` `slh_dsa_sha2_256s` |
-| ML-DSA-44 | `ml-dsa =0.1.3` (RustCrypto) | `@noble/post-quantum 0.8.0` `ml_dsa44` |
+| ML-DSA-44, -65, -87 | `ml-dsa =0.1.3` (RustCrypto) | `@noble/post-quantum 0.8.0` `ml_dsa44`, `ml_dsa65`, `ml_dsa87` |
 | X-Wing | `x-wing =0.1.1` (RustCrypto; uses `ml-kem 0.3.7` + `x25519-dalek`) | `@noble/post-quantum 0.8.0` `ml_kem768_x25519` |
 | ML-KEM-768 (inside X-Wing) | `ml-kem =0.3.7` | `@noble/post-quantum 0.8.0` `ml_kem768` |
 | HKDF-SHA512 | `hkdf =0.13.0` + `sha2 =0.11.3` | `@noble/hashes 2.5.0` |
@@ -31,6 +31,8 @@ in CI. See "Gaps" for why pinning matters more than usual here.
 | --- | --- | --- | --- |
 | SLH-DSA-SHA2-256s keyGen / sigGen (pure, ctx, det + hedged) / sigVer | 48/48 | 38/38 ¹ | NIST ACVP-Server `c719d09` |
 | ML-DSA-44 keyGen / sigGen (pure, ctx, rnd=0 + explicit rnd) / sigVer | 95/95 | 70/70 ¹ | NIST ACVP-Server `c719d09` |
+| ML-DSA-65, same suites (added for wire v0.4, 2026-12-11) | 95/95 | 70/70 ¹ | NIST ACVP-Server `c719d09` |
+| ML-DSA-87, same suites (added for wire v0.4, 2026-12-11) | 95/95 | 70/70 ¹ | NIST ACVP-Server `c719d09` |
 | ML-KEM-768 keyGen / encap / decap (incl. implicit reject) | 85/85 | 60/60 ¹ | NIST ACVP-Server `c719d09` |
 | X-Wing keygen / encap / decap | 9/9 | 9/9 | draft-connolly-cfrg-xwing-kem-**11** App. C |
 | HKDF-SHA512 | 83/83 | 83/83 | Wycheproof |
@@ -51,7 +53,7 @@ HashML-DSA / HashSLH-DSA or external-μ.
 | | Rust | TS |
 | --- | --- | --- |
 | SLH-DSA-256s (96 B = SK.seed ‖ SK.prf ‖ PK.seed) | `SigningKey::<Sha2_256s>::slh_keygen_internal(sk_seed, sk_prf, pk_seed)`: three 32-byte slices, FIPS 205 Alg. 18 argument order | `slh_dsa_sha2_256s.keygen(seed96)`: splits as `[0..32]` SK.seed, `[32..64]` SK.prf, `[64..96]` PK.seed |
-| ML-DSA-44 (32 B ξ) | `SigningKey::<MlDsa44>::from_seed(&ξ)` (FIPS 204 Alg. 6) | `ml_dsa44.keygen(ξ)` |
+| ML-DSA-44/65/87 (32 B ξ) | `SigningKey::<MlDsa44>::from_seed(&ξ)`, likewise `MlDsa65`, `MlDsa87` (FIPS 204 Alg. 6) | `ml_dsa44.keygen(ξ)`, likewise `ml_dsa65`, `ml_dsa87` |
 | X-Wing (32 B seed) | `x_wing::DecapsulationKey::from([u8; 32])`; the decapsulation key *is* the seed | `ml_kem768_x25519.keygen(seed32)` |
 
 Both SLH-DSA splits match the ACVP `skSeed`/`skPrf`/`pkSeed` fields, so a 96-byte HKDF

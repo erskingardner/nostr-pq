@@ -5,6 +5,8 @@ pub enum Alg {
     SlhDsaSha2_256s,
     SchnorrSecp256k1,
     MlDsa44,
+    MlDsa65,
+    MlDsa87,
     XWing,
 }
 
@@ -14,14 +16,16 @@ impl Alg {
             Alg::SlhDsaSha2_256s => "slh-dsa-sha2-256s",
             Alg::SchnorrSecp256k1 => "schnorr-secp256k1",
             Alg::MlDsa44 => "ml-dsa-44",
+            Alg::MlDsa65 => "ml-dsa-65",
+            Alg::MlDsa87 => "ml-dsa-87",
             Alg::XWing => "x-wing",
         }
     }
 
-    /// Recognized identifiers only. Reserved strings (`ml-dsa-65`, `ml-dsa-87`) and anything
-    /// else return `None`, which verifiers report as `unsupported_alg`.
+    /// Recognized identifiers only. Anything else returns `None`, which verifiers report as
+    /// `unsupported_alg`.
     pub fn from_id(s: &str) -> Option<Alg> {
-        [Alg::SlhDsaSha2_256s, Alg::SchnorrSecp256k1, Alg::MlDsa44, Alg::XWing].into_iter().find(|a| a.id() == s)
+        ALL.iter().copied().find(|a| a.id() == s)
     }
 
     pub fn pk_len(self) -> usize {
@@ -29,6 +33,8 @@ impl Alg {
             Alg::SlhDsaSha2_256s => 64,
             Alg::SchnorrSecp256k1 => 32,
             Alg::MlDsa44 => 1312,
+            Alg::MlDsa65 => 1952,
+            Alg::MlDsa87 => 2592,
             Alg::XWing => 1216,
         }
     }
@@ -39,6 +45,8 @@ impl Alg {
             Alg::SlhDsaSha2_256s => 29_792,
             Alg::SchnorrSecp256k1 => 64,
             Alg::MlDsa44 => 2420,
+            Alg::MlDsa65 => 3309,
+            Alg::MlDsa87 => 4627,
             Alg::XWing => 0,
         }
     }
@@ -48,9 +56,13 @@ impl Alg {
     }
 }
 
-/// Which algorithms each slot accepts (wire §7.2).
+const ALL: &[Alg] =
+    &[Alg::SlhDsaSha2_256s, Alg::SchnorrSecp256k1, Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87, Alg::XWing];
+
+/// Which algorithms each slot accepts (wire §7.2). Every verifier accepts every hot algorithm
+/// in key-states; which ones it can *verify* is [`crate::consts::Config::hot_algs`] (§2).
 pub const ROOT_ALGS: &[Alg] = &[Alg::SlhDsaSha2_256s];
-pub const HOT_ALGS: &[Alg] = &[Alg::SchnorrSecp256k1, Alg::MlDsa44];
+pub const HOT_ALGS: &[Alg] = &[Alg::SchnorrSecp256k1, Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87];
 pub const KEM_ALGS: &[Alg] = &[Alg::XWing];
 pub const HOT_MIN_ALGS: &[Alg] = &[Alg::MlDsa44];
 

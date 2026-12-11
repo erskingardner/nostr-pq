@@ -4,8 +4,14 @@
 //! line on stdin, one JSON verdict per line on stdout, one request at a time.
 //!
 //! ```text
-//! pq-policy [--state FILE] [--kind N] [--require-known-state] [--sunset ALG=UNIX_TIME]...
+//! pq-policy [--state FILE] [--kind N] [--require-known-state] [--reject-unsupported]
+//!           [--hot-algs ALG,...] [--sunset ALG=UNIX_TIME]...
 //! ```
+//!
+//! `--hot-algs` lists the hot algorithms the relay verifies (default: all four; the required
+//! `schnorr-secp256k1` and `ml-dsa-44` are always included). Events signed by a key of any
+//! other listed-in-key-state algorithm are `unsupported`: accepted, or rejected with
+//! `--reject-unsupported` (R8).
 //!
 //! The relay's clock is `receivedAt`. Key-states that change what the plugin knows (accepted
 //! ones, and forks, which taint an epoch) are appended to `--state` and replayed on start, so a
@@ -33,6 +39,7 @@ impl History for NoAnchors {
 struct Policy {
     tracker: Tracker,
     require_known_state: bool,
+    reject_unsupported: bool,
     log: Option<File>,
 }
 
@@ -70,7 +77,10 @@ impl Policy {
             Outcome::NeedState if self.require_known_state => {
                 Verdict::Reject("blocked: pq key-state unknown to this relay".into()) // R8
             }
-            Outcome::NeedState | Outcome::NotPq => Verdict::Accept, // R8, R9
+            Outcome::Unsupported if self.reject_unsupported => {
+                Verdict::Reject("blocked: pq signature algorithm not supported by this relay".into()) // R8
+            }
+            Outcome::NeedState | Outcome::Unsupported | Outcome::NotPq => Verdict::Accept, // R8, R9
         }
     }
 
@@ -106,13 +116,16 @@ fn unix_now() -> u64 {
 
 fn usage(msg: &str) -> ! {
     eprintln!("pq-policy: {msg}");
-    eprintln!("usage: pq-policy [--state FILE] [--kind N] [--require-known-state] [--sunset ALG=UNIX_TIME]...");
+    eprintln!(
+        "usage: pq-policy [--state FILE] [--kind N] [--require-known-state] [--reject-unsupported] \
+         [--hot-algs ALG,...] [--sunset ALG=UNIX_TIME]..."
+    );
     exit(2)
 }
 
 fn main() {
     let mut cfg = Config { kind_key_state: DEFAULT_KIND_KEY_STATE, ..Config::default() };
-    let (mut state_path, mut require_known_state) = (None, false);
+    let (mut state_path, mut require_known_state, mut reject_unsupported) = (None, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| usage(&format!("{a} needs a value")));
@@ -120,6 +133,16 @@ fn main() {
             "--state" => state_path = Some(val()),
             "--kind" => cfg.kind_key_state = val().parse().unwrap_or_else(|_| usage("bad --kind")),
             "--require-known-state" => require_known_state = true,
+            "--reject-unsupported" => reject_unsupported = true,
+            "--hot-algs" => {
+                let v = val();
+                let mut algs: std::collections::BTreeSet<Alg> = [Alg::SchnorrSecp256k1, Alg::MlDsa44].into();
+                for name in v.split(',') {
+                    let alg = Alg::from_id(name).filter(|a| nostr_pq::alg::HOT_ALGS.contains(a));
+                    algs.insert(alg.unwrap_or_else(|| usage(&format!("not a hot algorithm: {name}"))));
+                }
+                cfg.hot_algs = algs;
+            }
             "--sunset" => {
                 let v = val();
                 let (alg, t) = v.split_once('=').unwrap_or_else(|| usage("--sunset wants ALG=UNIX_TIME"));
@@ -130,7 +153,7 @@ fn main() {
         }
     }
 
-    let mut policy = Policy { tracker: Tracker::new(cfg), require_known_state, log: None };
+    let mut policy = Policy { tracker: Tracker::new(cfg), require_known_state, reject_unsupported, log: None };
     if let Some(path) = state_path {
         if let Ok(f) = File::open(&path) {
             let mut n = 0;

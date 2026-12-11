@@ -70,19 +70,19 @@ fn slh_dsa() -> Tally {
     t
 }
 
-fn ml_dsa() -> Tally {
-    use ml_dsa::{Keypair, EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, SigningKey, VerifyingKey, B32};
-    let d = load("ml-dsa-44.json");
-    let mut t = Tally::new("ML-DSA-44");
+fn ml_dsa<P: ml_dsa::MlDsaParams>(level: &'static str, name: &'static str) -> Tally {
+    use ml_dsa::{Keypair, EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, Signature, SigningKey, VerifyingKey, B32};
+    let d = load(&format!("ml-dsa-{level}.json"));
+    let mut t = Tally::new(name);
     for (_, v) in tests(&d["keyGen"]) {
         let seed = B32::try_from(h(&v["seed"]).as_slice()).unwrap();
-        let sk = SigningKey::<MlDsa44>::from_seed(&seed);
+        let sk = SigningKey::<P>::from_seed(&seed);
         t.check(sk.verifying_key().encode().as_slice() == h(&v["pk"]), &format!("keyGen pk {}", v["tcId"]));
         t.check(sk.expanded_key().to_expanded().as_slice() == h(&v["sk"]), &format!("keyGen sk {}", v["tcId"]));
     }
     for (g, v) in tests(&d["sigGen"]) {
         let skb = h(&v["sk"]);
-        let sk = ExpandedSigningKey::<MlDsa44>::from_expanded(skb.as_slice().try_into().unwrap());
+        let sk = ExpandedSigningKey::<P>::from_expanded(skb.as_slice().try_into().unwrap());
         let (msg, ctx) = (h(&v["message"]), h(&v["context"]));
         let sig = if g["deterministic"].as_bool().unwrap() {
             sk.sign_deterministic(&msg, &ctx).unwrap()
@@ -94,10 +94,10 @@ fn ml_dsa() -> Tally {
         t.check(sig.encode().as_slice() == h(&v["signature"]), &format!("sigGen {}", v["tcId"]));
     }
     for (_, v) in tests(&d["sigVer"]) {
-        let vk = VerifyingKey::<MlDsa44>::decode(&EncodedVerifyingKey::<MlDsa44>::try_from(h(&v["pk"]).as_slice()).unwrap());
-        let ok = EncodedSignature::<MlDsa44>::try_from(h(&v["signature"]).as_slice())
+        let vk = VerifyingKey::<P>::decode(&EncodedVerifyingKey::<P>::try_from(h(&v["pk"]).as_slice()).unwrap());
+        let ok = EncodedSignature::<P>::try_from(h(&v["signature"]).as_slice())
             .ok()
-            .and_then(|e| Signature::<MlDsa44>::decode(&e))
+            .and_then(|e| Signature::<P>::decode(&e))
             .map(|s| vk.verify_with_context(&h(&v["message"]), &h(&v["context"]), &s))
             .unwrap_or(false);
         t.check(ok == v["testPassed"].as_bool().unwrap(), &format!("sigVer {} ({})", v["tcId"], v["reason"]));
@@ -210,7 +210,7 @@ fn off_curve() -> Tally {
 }
 
 fn main() {
-    let all = [off_curve(), hkdf_sha512(), bip39(), bip340(), x_wing(), ml_kem(), ml_dsa(), slh_dsa()];
+    let all = [off_curve(), hkdf_sha512(), bip39(), bip340(), x_wing(), ml_kem(), ml_dsa::<ml_dsa::MlDsa44>("44", "ML-DSA-44"), ml_dsa::<ml_dsa::MlDsa65>("65", "ML-DSA-65"), ml_dsa::<ml_dsa::MlDsa87>("87", "ML-DSA-87"), slh_dsa()];
     let ok = all.iter().map(|t| t.report()).fold(true, |a, b| a & b);
     std::process::exit(if ok { 0 } else { 1 });
 }

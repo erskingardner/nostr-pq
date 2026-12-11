@@ -63,39 +63,85 @@ pub fn slh_dsa_verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     vk.try_verify_with_context(msg, CTX, &sig).is_ok()
 }
 
-// ---- ML-DSA-44 (post-quantum hot keys) ----
+// ---- ML-DSA-44 / -65 / -87 (post-quantum hot keys) ----
 
-use ml_dsa::{B32, EncodedSignature, EncodedVerifyingKey, MlDsa44, Signature, SigningKey, VerifyingKey};
+use crate::alg::Alg;
+use ml_dsa::{B32, EncodedSignature, EncodedVerifyingKey, MlDsa44, MlDsa65, MlDsa87, MlDsaParams, Signature, SigningKey, VerifyingKey};
 
-pub struct MlDsaKey(SigningKey<MlDsa44>);
+/// An ML-DSA hot key of one of the three parameter sets.
+pub enum MlDsaKey {
+    P44(SigningKey<MlDsa44>),
+    P65(SigningKey<MlDsa65>),
+    P87(SigningKey<MlDsa87>),
+}
 
 impl MlDsaKey {
-    /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)`.
-    pub fn from_xi(xi: &[u8; 32]) -> Self {
-        MlDsaKey(SigningKey::from_seed(&B32::from(*xi)))
+    /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)` for `alg` (one of the `ml-dsa-*` algorithms).
+    pub fn from_xi(alg: Alg, xi: &[u8; 32]) -> Self {
+        let xi = B32::from(*xi);
+        match alg {
+            Alg::MlDsa44 => MlDsaKey::P44(SigningKey::from_seed(&xi)),
+            Alg::MlDsa65 => MlDsaKey::P65(SigningKey::from_seed(&xi)),
+            Alg::MlDsa87 => MlDsaKey::P87(SigningKey::from_seed(&xi)),
+            _ => panic!("{} is not an ML-DSA algorithm", alg.id()),
+        }
+    }
+
+    pub fn alg(&self) -> Alg {
+        match self {
+            MlDsaKey::P44(_) => Alg::MlDsa44,
+            MlDsaKey::P65(_) => Alg::MlDsa65,
+            MlDsaKey::P87(_) => Alg::MlDsa87,
+        }
     }
 
     pub fn public(&self) -> Vec<u8> {
-        use ml_dsa::Keypair;
-        self.0.verifying_key().encode().to_vec()
+        match self {
+            MlDsaKey::P44(k) => public_of(k),
+            MlDsaKey::P65(k) => public_of(k),
+            MlDsaKey::P87(k) => public_of(k),
+        }
     }
 
     pub fn sign(&self, msg: &[u8], rnd: Randomness) -> Vec<u8> {
-        let sk = self.0.expanded_key();
-        let sig = match rnd.bytes() {
-            None => sk.sign_deterministic(msg, CTX).expect("CTX is short"),
-            // Pure ML-DSA.Sign (FIPS 204 Alg. 2): M' = 0x00 ‖ len(ctx) ‖ ctx ‖ M.
-            Some(r) => sk.sign_internal(&[&[0u8, CTX.len() as u8], CTX, msg], &B32::from(r)),
-        };
-        sig.encode().to_vec()
+        match self {
+            MlDsaKey::P44(k) => sign_with(k, msg, rnd),
+            MlDsaKey::P65(k) => sign_with(k, msg, rnd),
+            MlDsaKey::P87(k) => sign_with(k, msg, rnd),
+        }
     }
 }
 
-pub fn ml_dsa_verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    let Ok(pk) = EncodedVerifyingKey::<MlDsa44>::try_from(pk) else { return false };
-    let Ok(sig) = EncodedSignature::<MlDsa44>::try_from(sig) else { return false };
-    let Some(sig) = Signature::<MlDsa44>::decode(&sig) else { return false };
-    VerifyingKey::<MlDsa44>::decode(&pk).verify_with_context(msg, CTX, &sig)
+fn public_of<P: MlDsaParams>(k: &SigningKey<P>) -> Vec<u8> {
+    use ml_dsa::Keypair;
+    k.verifying_key().encode().to_vec()
+}
+
+fn sign_with<P: MlDsaParams>(k: &SigningKey<P>, msg: &[u8], rnd: Randomness) -> Vec<u8> {
+    let sk = k.expanded_key();
+    let sig = match rnd.bytes() {
+        None => sk.sign_deterministic(msg, CTX).expect("CTX is short"),
+        // Pure ML-DSA.Sign (FIPS 204 Alg. 2): M' = 0x00 ‖ len(ctx) ‖ ctx ‖ M.
+        Some(r) => sk.sign_internal(&[&[0u8, CTX.len() as u8], CTX, msg], &B32::from(r)),
+    };
+    sig.encode().to_vec()
+}
+
+fn verify_with<P: MlDsaParams>(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    let Ok(pk) = EncodedVerifyingKey::<P>::try_from(pk) else { return false };
+    let Ok(sig) = EncodedSignature::<P>::try_from(sig) else { return false };
+    let Some(sig) = Signature::<P>::decode(&sig) else { return false };
+    VerifyingKey::<P>::decode(&pk).verify_with_context(msg, CTX, &sig)
+}
+
+/// Verify an ML-DSA signature; false for any non-ML-DSA `alg`.
+pub fn ml_dsa_verify(alg: Alg, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    match alg {
+        Alg::MlDsa44 => verify_with::<MlDsa44>(pk, msg, sig),
+        Alg::MlDsa65 => verify_with::<MlDsa65>(pk, msg, sig),
+        Alg::MlDsa87 => verify_with::<MlDsa87>(pk, msg, sig),
+        _ => false,
+    }
 }
 
 // ---- BIP-340 Schnorr over secp256k1 (classical hot keys, home, event signatures) ----

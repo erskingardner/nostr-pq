@@ -21,21 +21,25 @@ pub struct ConfigJson {
     pub kind_key_state: u64,
     /// Algorithm id → sunset time.
     pub sunset: BTreeMap<String, u64>,
+    /// Hot algorithms the verifier implements (§2), in table order.
+    pub hot_algs: Vec<String>,
 }
 
 impl ConfigJson {
     pub fn to_config(&self) -> Config {
-        let sunset = self.sunset.iter().map(|(a, t)| (Alg::from_id(a).expect("known alg"), *t)).collect();
-        Config { kind_key_state: self.kind_key_state, sunset }
+        let alg = |a: &String| Alg::from_id(a).expect("known alg");
+        let sunset = self.sunset.iter().map(|(a, t)| (alg(a), *t)).collect();
+        Config { kind_key_state: self.kind_key_state, sunset, hot_algs: self.hot_algs.iter().map(alg).collect() }
     }
 
     pub fn from_config(cfg: &Config) -> Self {
         let sunset = cfg.sunset.iter().map(|(a, t)| (a.id().to_string(), *t)).collect();
-        ConfigJson { kind_key_state: cfg.kind_key_state, sunset }
+        let hot_algs = cfg.hot_algs.iter().map(|a| a.id().to_string()).collect();
+        ConfigJson { kind_key_state: cfg.kind_key_state, sunset, hot_algs }
     }
 }
 
-/// A hot key given by its secret: a secp256k1 secret key, or an ML-DSA-44 seed `ξ`.
+/// A hot key given by its secret: a secp256k1 secret key, or an ML-DSA seed `ξ`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HotInput {
     pub alg: String,
@@ -50,7 +54,7 @@ impl HotInput {
         let secret = unhex32(&self.secret);
         let pk = match alg {
             Alg::SchnorrSecp256k1 => xonly(&schnorr_keypair(&secret).expect("valid secret")).to_vec(),
-            Alg::MlDsa44 => MlDsaKey::from_xi(&secret).public(),
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => MlDsaKey::from_xi(alg, &secret).public(),
             _ => panic!("not a hot algorithm"),
         };
         let status = match (self.status.as_str(), self.time) {
@@ -157,7 +161,9 @@ impl StateInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DailySigners {
     pub carrier_secret: String,
-    /// ML-DSA-44 `ξ` of the hot key that made the `pqsig`, if any.
+    /// Algorithm of the hot key that made the `pqsig`, if any (`ml-dsa-44`, `-65` or `-87`).
+    pub pq_alg: Option<String>,
+    /// Its `ξ`.
     pub pq_secret: Option<String>,
 }
 
@@ -165,7 +171,10 @@ impl DailySigners {
     /// Rebuild `ev` from its own fields minus any `pqsig` (deterministic signing).
     pub fn rebuild(&self, ev: &Event) -> Event {
         let carrier = schnorr_keypair(&unhex32(&self.carrier_secret)).expect("carrier");
-        let pq = self.pq_secret.as_deref().map(|x| MlDsaKey::from_xi(&unhex32(x)));
+        let pq = self.pq_secret.as_deref().map(|x| {
+            let alg = Alg::from_id(self.pq_alg.as_deref().expect("pq_alg with pq_secret")).expect("known alg");
+            MlDsaKey::from_xi(alg, &unhex32(x))
+        });
         let tags = ev.tags.iter().filter(|t| t[0] != "pqsig").cloned().collect();
         crate::daily::sign_daily(
             &carrier,

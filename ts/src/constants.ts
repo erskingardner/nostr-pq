@@ -28,10 +28,19 @@ export const LABEL = {
   sig: 'nostr-pq-v1/sig',
 } as const;
 
-/** Verifier configuration (§9.1 input). `sunset` maps a classical alg id to a Unix time. */
+/**
+ * Verifier configuration. `sunset` maps a classical alg id to a Unix time (entries for PQ algs
+ * are ignored). `hotAlgs` lists the hot algorithms whose signatures this verifier checks (§2);
+ * it must include `schnorr-secp256k1` and `ml-dsa-44`, and never affects key-state validity.
+ */
 export interface Config {
   kindKeyState: number;
   sunset: Record<string, number>;
+  hotAlgs: string[];
 }
 
-export const defaultConfig = (): Config => ({ kindKeyState: DEFAULT_KIND_KEY_STATE, sunset: {} });
+export const defaultConfig = (): Config => ({
+  kindKeyState: DEFAULT_KIND_KEY_STATE,
+  sunset: {},
+  hotAlgs: ['schnorr-secp256k1', 'ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87'],
+});
