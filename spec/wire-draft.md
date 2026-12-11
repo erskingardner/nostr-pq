@@ -1,6 +1,6 @@
 # Nostr PQ Rotatable Identities: Provisional Wire Specification
 
-**Version 0.3** · 2026-12-10 · status: provisional, unimplemented
+**Version 0.3** · 2026-12-10 · status: provisional; implemented in `rust/` and `ts/`
 
 This document pins the bytes that the architecture draft
 [NIP-XX](https://github.com/nostr-protocol/nips/pull/2566) (`XX.md`) leaves open, for
