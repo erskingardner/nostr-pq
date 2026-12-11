@@ -410,7 +410,10 @@ carries no authority.
   signature, a client steered to a stale copy still learns where the canonical one is.
 - **Moving home.** A new state MAY name a different home, for example after the old home key
   is stolen along with a signer. The owner SHOULD keep publishing the latest state under the
-  previous home too for as long as they hold its key.
+  previous home too for as long as they hold its key, and SHOULD anchor the first state
+  published under the new home (§12). An anchor covers only the home key its copy was published
+  under, so without one the new home's untagged events lose attribution at the sunset
+  (§10.1 rule 2; vector `post-sunset-moved-home-not-anchored`).
 
 **Bindings.** A secp256k1 key `N` is bound to `pq_id` when both the identity and `N` consent:
 
@@ -795,6 +798,9 @@ still work for typical accounts (§13), but this spec makes no promise about the
   with `R_{e+1}`. If the signer was compromised, also move `home` to a fresh key (e.g. the next
   `Host_k`) and revoke every hot key the signer held. A thief holding `R_e` can't do any of
   this, because they lack `R_{e+1}`.
+- **Moving home** (with a rotation or on its own): publish the new state under the new home,
+  and under the previous home too while you hold its key. Owners SHOULD anchor the first copy
+  under the new home with OpenTimestamps, as at genesis, before the classical sunset.
 - **Moving to PQ-only (`hot_min`):** authorize an `ml-dsa-*` hot key on each device, then
   publish a state with `hot_min` in which every classical key is `retired` (or `revoked`, if
   the owner doubts secp256k1, §10.2). Each device keeps signing the outer `sig` with its old
