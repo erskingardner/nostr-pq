@@ -5,7 +5,8 @@ implementations. Each item names the XX.md passage, the problem, and a suggested
 Severity: **H** = a security claim or deployability claim is wrong as written; **M** = an
 ambiguity that changes bytes or behavior; **L** = wording.
 
-Status: none of these has been sent upstream yet. Items marked *(adopted in wire v0.2)* are
+Status: this file was linked from PR #2566 on 2026-12-11, with F-001 and F-002 summarized
+there. Items marked *(adopted in wire v0.2)* are
 already how the wire spec works; XX.md should be brought in line.
 
 ## Root chain
