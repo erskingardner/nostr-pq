@@ -1,0 +1,92 @@
+{
+  "label": "iphone-16e-safari-flag-off",
+  "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+  "at": "2026-12-11T07:45:34.623Z",
+  "js_loop_ns": 0.265625,
+  "results": [
+    {
+      "name": "key-state verify (§9.1), 7 hot keys + KEM",
+      "ts_ms": 2.625,
+      "ts_calls": 448,
+      "wasm_ms": 1.8125,
+      "wasm_calls": 672
+    },
+    {
+      "name": "daily verify (§10.2), pqsig over a carrier",
+      "ts_ms": 0.46875,
+      "ts_calls": 2176,
+      "wasm_ms": 0.28125,
+      "wasm_calls": 4032
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s verify",
+      "ts_ms": 1.0625,
+      "ts_calls": 1216,
+      "wasm_ms": 1.3125,
+      "wasm_calls": 864
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s verify (comparison)",
+      "ts_ms": 0.359375,
+      "ts_calls": 3328,
+      "wasm_ms": 0.65625,
+      "wasm_calls": 1728
+    },
+    {
+      "name": "ML-DSA-44 verify",
+      "ts_ms": 0.07421875,
+      "ts_calls": 15360,
+      "wasm_ms": 0.12890625,
+      "wasm_calls": 9728
+    },
+    {
+      "name": "BIP-340 Schnorr verify",
+      "ts_ms": 0.265625,
+      "ts_calls": 4736,
+      "wasm_ms": 0.11328125,
+      "wasm_calls": 10752
+    },
+    {
+      "name": "ML-DSA-44 keygen",
+      "ts_ms": 0.07421875,
+      "ts_calls": 15360,
+      "wasm_ms": 0.1484375,
+      "wasm_calls": 7168
+    },
+    {
+      "name": "ML-DSA-44 sign (hedged)",
+      "ts_ms": 0.2109375,
+      "ts_calls": 5632,
+      "wasm_ms": 0.453125,
+      "wasm_calls": 2752
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s keygen (comparison)",
+      "ts_ms": 45,
+      "ts_calls": 3,
+      "wasm_ms": 89,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-128s sign, hedged (comparison)",
+      "ts_ms": 356,
+      "ts_calls": 3,
+      "wasm_ms": 690,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s keygen",
+      "ts_ms": 47,
+      "ts_calls": 3,
+      "wasm_ms": 84,
+      "wasm_calls": 3
+    },
+    {
+      "name": "SLH-DSA-SHA2-256s sign (hedged)",
+      "ts_ms": 838,
+      "ts_calls": 3,
+      "wasm_ms": 1070,
+      "wasm_calls": 3
+    }
+  ]
+}

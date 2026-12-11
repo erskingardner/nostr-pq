@@ -49,6 +49,13 @@ async function loadWasm() {
 async function main() {
   const label = new URLSearchParams(location.search).get('label') || 'browser';
   log(`${label}\n${navigator.userAgent}\n`);
+  // First, a pure-JS loop that tells a JIT from an interpreter: under 1 ns per iteration with
+  // a JIT, about 9 ns without (Lockdown Mode, or iOS 27 Safari on a plain-http page).
+  const loop = await time(() => { let x = 0; for (let i = 0; i < 1e6; i++) x = (x + i * 7) | 0; return x; });
+  const jsLoopNs = loop.ms; // ms per 10^6 iterations = ns per iteration
+  log(`JS loop: ${jsLoopNs.toFixed(2)} ns per iteration\n`);
+  fetch(`progress?${encodeURIComponent(`${label}: JS loop ${jsLoopNs.toFixed(2)} ns/iter`)}`).catch(() => {});
+
   const daily = await (await fetch('vectors/daily.json')).json();
   const c = daily.cases.find((x) => x.name === 'pqsig-fresh-carrier');
   const stateJson = JSON.stringify(daily.key_states.A); // 7 hot keys and a KEM key
@@ -96,13 +103,6 @@ async function main() {
     ['SLH-DSA-SHA2-256s keygen', () => pq.slhKeygen(new Uint8Array(96).fill(9)), () => w.slh_keygen(), slow],
     ['SLH-DSA-SHA2-256s sign (hedged)', () => pq.slhSign(root.sk, msg), () => ok(w.slh_sign()), slow],
   ];
-
-  // A pure-JS loop, to tell a JIT-enabled engine from an interpreter (Lockdown Mode, iOS
-  // Low Power or a throttled tab): about 1 ns per iteration with a JIT, tens without.
-  const loop = await time(() => { let x = 0; for (let i = 0; i < 1e6; i++) x = (x + i * 7) | 0; return x; });
-  const jsLoopNs = loop.ms; // ms per 10^6 iterations = ns per iteration
-  log(`JS loop: ${jsLoopNs.toFixed(2)} ns per iteration\n`);
-  fetch(`progress?${encodeURIComponent(`${label}: JS loop ${jsLoopNs.toFixed(2)} ns/iter`)}`).catch(() => {});
 
   const results = [];
   log('operation'.padEnd(46) + 'ts (noble)'.padStart(14) + 'wasm (Rust)'.padStart(14));

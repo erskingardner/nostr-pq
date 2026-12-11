@@ -46,6 +46,10 @@ to `web/results/<label>-<time>.json`.
   macOS that's Homebrew LLVM (`wasm/.cargo/config.toml`).
 - **Randomness:** it comes from the page's `crypto.getRandomValues`, through getrandom's
   custom backend.
+- **Phone JIT:** iOS 27 Safari runs plain-`http://` pages (other than localhost) without its
+  JIT, 20–100× slower. Serve the page over HTTPS, or turn off the matching flag under
+  Settings → Apps → Safari → Advanced → Feature Flags for the run. The page's first line, a JS
+  loop, tells you which you got: under 1 ns per iteration with the JIT, about 9 ns without.
 - **Phone:** keep it unlocked with the tab in front, because iOS suspends background tabs.
   Over plain HTTP the page isn't a secure context, so it can't hold a wake lock. On macOS, allow
   `node` through the firewall prompt the first time.

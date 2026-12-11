@@ -195,7 +195,7 @@ same way:
 | Sign, native / browser WASM | 141 ms / 537 ms | 81 ms / 347 ms |
 | Verify, native / browser WASM | 0.20 ms / 0.75 ms | 0.08 ms / 0.35 ms |
 
-128s cuts the size by 3.3× but signs only 1.5–2.2× faster, so it trades security margin for
+128s cuts the size by 3.3× but signs only 1.5–2.4× faster, so it trades security margin for
 bandwidth, not speed. The root is long-lived and rarely used, which argues for the margin.
 **Suggest:** replace the timing claim with measured figures. Then either keep 256s with its
 reason stated (Category 5 to match the 256-bit seed, over a 3× smaller state), or consider

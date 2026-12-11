@@ -795,8 +795,8 @@ it off the critical path:
   so it can't change the record.
 - **Refetch when told.** Refetch an identity when a `ks` tag (§9.3) says `C` is stale, and
   otherwise on a slow timer.
-- **Verify off the UI thread** (a worker), since one SLH-DSA verify on a slow phone takes tens
-  of milliseconds.
+- **Verify off the UI thread** (a worker): in a browser without a JIT, such as Safari in
+  Lockdown Mode, one key-state verify takes 35–120 ms.
 
 ## 14. Open issues
 
