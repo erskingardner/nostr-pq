@@ -179,3 +179,7 @@ libraries (RustCrypto, libsecp256k1, noble) and check them against upstream know
 The NIP's Phase 3 (a native post-quantum event envelope), the X-Wing message encryption
 envelope, OpenTimestamps proofs, and NIP-46 / NIP-55 signer RPCs. The open issues are listed at
 the end of the wire spec.
+
+## License
+
+[MIT](LICENSE).

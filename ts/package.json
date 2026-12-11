@@ -2,6 +2,7 @@
   "name": "nostr-pq",
   "version": "0.3.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Independent TypeScript implementation of the nostr-pq wire spec v0.3 (built from spec/wire-draft.md only)",
   "engines": { "node": ">=23.6" },

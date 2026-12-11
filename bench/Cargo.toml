@@ -2,6 +2,7 @@
 name = "nostr-pq-bench"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 description = "Measurements for bench/RESULTS.md"
 
