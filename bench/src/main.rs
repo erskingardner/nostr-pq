@@ -419,8 +419,8 @@ fn verify(states_path: &str, notes_path: &str) {
 
 // ---------------------------------------------------------------- slh-params
 
-/// What the root signature would cost with another FIPS 205 parameter set, for feedback on
-/// XX.md. The protocol only uses 256s; this calls the same RustCrypto crate directly.
+/// What the root signature would cost with another FIPS 205 parameter set, for comparison.
+/// The protocol only uses 256s; this calls the same RustCrypto crate directly.
 /// `n` is the parameter set's security parameter in bytes (16 for 128s, 32 for 256s).
 fn slh_row<P: slh_dsa::ParameterSet>(n: usize) {
     use slh_dsa::signature::Keypair;

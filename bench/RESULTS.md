@@ -172,9 +172,8 @@ except key-state verify (174 ms JS, 53 ms WASM), so phone figures are good to ab
 
 ## Root parameter set: SLH-DSA-SHA2-128s for comparison
 
-The protocol uses SLH-DSA-SHA2-256s (NIST Category 5) for roots, and XX.md keeps it after
-weighing these numbers (F-022). Here is the Category 1 set from the same libraries, for
-comparison. Native: `cargo run --release --
+The protocol uses SLH-DSA-SHA2-256s (NIST Category 5) for roots. Here is the Category 1 set
+from the same libraries, for comparison. Native: `cargo run --release --
 slh-params`; browser rows come from the same page as above. Keygen, signing and verifying here
 call the crates directly with a context string, outside the protocol.
 

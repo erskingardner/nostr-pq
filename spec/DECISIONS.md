@@ -88,7 +88,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   immutable (`chain_conflict`).
 - **Why:** under A and B, `next_j` for `j ≥ 1` is only as safe as `Root_j`. A thief holding
   `Root_j` could commit to a root of their own and win the next rotation for any verifier that
-  hadn't cached the old commitment (F-001, now in XX.md). With a chain, every standby is fixed by
+  hadn't cached the old commitment. With a chain, every standby is fixed by
   `pq_id`, so holding the current root never lets anyone redirect a rotation. It also removes
   all receipt signatures: a state's size barely grows with its epoch (~120 B per rotation
   instead of ~40 KB), so every epoch fits strfry's 64 KiB default.
@@ -117,8 +117,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Alternatives:** any position; several `pqsig`s.
 - **Why:** canonical placement, and simple "pqsig stripped or moved" negative tests. The
   transcript strips them wherever they are, so position is purely a canonicality rule. A
-  key-state can't carry `pqsig`, because `rootsig` already makes it PQ-authenticated
-  (F-011, now in XX.md).
+  key-state can't carry `pqsig`, because `rootsig` already makes it PQ-authenticated.
 
 ### D-016 · One home copy named in the state; mirrors optional (v0.2)
 - **Picked:** the key-state carries `["home", <x-only pubkey>]` under the root signature. The
@@ -134,8 +133,8 @@ Section 2 logs disagreements found while building the second implementation (M3)
   learns where the canonical one is, and a home key thief can't redirect it. Home has no
   signing authority. No new indexed tag (whose letter could collide with other NIPs).
 - **Cost:** the jump from "old npub" to "new `pq_id`" is a little odd for existing users, but
-  manageable (author, 2026-12-10). `Host_k` adds a third derivation purpose; XX.md now lists it
-  in its `derive()` table (F-020). In Phase 3, home becomes `pq_id` itself.
+  manageable (author, 2026-12-10). `Host_k` adds a third derivation purpose, listed in XX.md's
+  `derive()` table. In Phase 3, home becomes `pq_id` itself.
 
 ### D-017 · `pqsig` events use a carrier key with no authority; no fallback to Schnorr
 - **Why:** in Phases 1–2 every event needs a valid secp256k1 outer signature for legacy relays,
