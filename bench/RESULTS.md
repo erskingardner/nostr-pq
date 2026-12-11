@@ -10,9 +10,9 @@ Wire spec v0.3, measured 2026-12-10. How to reproduce each table is in [README.m
 - A key-state is about **42 KB**, and 39.7 KB of that is the SLH-DSA `rootsig`. Rotations and
   Schnorr devices barely change it. 30 ML-DSA-44 devices bring it to 96 KB, and the largest state
   the limits allow is 958 KB, just under the 1 MiB floor (R10).
-- Verifying one is cheap: **0.32 ms** natively, 1.1 ms (WASM) to 2.9 ms (JS) in a desktop browser.
-  Signing one is the slow part: 141 ms natively, 0.5–0.7 s in a desktop browser. It happens only
-  when the state changes, on the signer.
+- Verifying one is cheap: **0.32 ms** natively, 1.1 ms (WASM) to 2.9 ms (JS) in a desktop browser,
+  1.8–2.6 ms on an iPhone 16e. Signing one is the slow part: 141 ms natively, 0.5–0.7 s in a
+  desktop browser, 0.8–1.1 s on the phone. It happens only when the state changes, on the signer.
 - **Phone (iPhone 16e):** about desktop-browser speed. A key-state verify takes 1.8 ms (WASM)
   to 2.6 ms (JS), and an SLH-DSA sign about 1 s. Without a JIT (Lockdown Mode, or iOS 27 Safari
   on a plain-http page) it's 20–100× slower: 35–122 ms to verify, 16–74 s to sign.

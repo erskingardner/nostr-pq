@@ -178,8 +178,10 @@ verification path. The wire spec forbids it.
 *XX: "Used only a few times a year, so ~0.5–1.2 s native sign (~1.5–2 ms verify) and ~40 KB
 signature are negligible."*
 Measured (`bench/RESULTS.md`, RustCrypto `slh-dsa` 0.2.0 and noble 0.8.0): SLH-DSA-SHA2-256s
-signs in 141 ms natively (M4 Max) and 0.5–0.7 s in a desktop browser, and verifies in 0.2 ms
-natively and 0.75–1.05 ms in the browser. The timings are better than XX says. The size is the
+signs in 141 ms natively (M4 Max), 0.5–0.7 s in a desktop browser and 0.8–1.1 s in Safari on an
+iPhone 16e. It verifies in 0.2 ms natively and 0.75–1.3 ms in either browser. XX's "native"
+range matches a browser or phone, so the timings are better than XX says. (A browser without a
+JIT, such as Safari in Lockdown Mode, is 20–100× slower: 16–74 s to sign.) The size is the
 part that isn't negligible. `rootsig` is 94% of every key-state, so:
 - a client meeting 1,000 new authors fetches 42 MB of key-states;
 - on a default strfry (64 KiB), a key-state has room for only 13 ML-DSA-44 hot keys.
@@ -192,8 +194,8 @@ same way:
 | Signature | 29,792 B (39.7 KB base64) | 7,856 B (10.5 KB base64) |
 | Base key-state (computed) | 42.2 KB | 12.9 KB |
 | ML-DSA-44 hot keys on default strfry | 13 | 29 |
-| Sign, native / browser WASM | 141 ms / 537 ms | 81 ms / 347 ms |
-| Verify, native / browser WASM | 0.20 ms / 0.75 ms | 0.08 ms / 0.35 ms |
+| Sign: native / Chrome WASM / iPhone JS | 141 ms / 537 ms / 838 ms | 81 ms / 347 ms / 356 ms |
+| Verify: native / Chrome WASM / iPhone JS | 0.20 / 0.75 / 1.06 ms | 0.08 / 0.35 / 0.36 ms |
 
 128s cuts the size by 3.3× but signs only 1.5–2.4× faster, so it trades security margin for
 bandwidth, not speed. The root is long-lived and rarely used, which argues for the margin.
