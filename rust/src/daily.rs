@@ -39,6 +39,8 @@ impl Outcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DailyResult {
     pub outcome: Outcome,
+    /// The identity `X` the event was attributed to, if any (§10.1).
+    pub pq_id: Option<[u8; 32]>,
     /// A `ks` tag names a newer key-state than the verifier holds (§9.3).
     pub stale: bool,
     /// The identity's current epoch is tainted by a fork (§9.2).
@@ -52,8 +54,8 @@ pub trait History {
 
 /// Verify a daily event against the identities a [`Tracker`] holds (§10.2).
 pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn History) -> DailyResult {
-    let result = |outcome| DailyResult { outcome, stale: false, tainted: false };
-    let invalid = |c| result(Outcome::Invalid(c));
+    let result = |outcome, pq_id| DailyResult { outcome, pq_id, stale: false, tainted: false };
+    let invalid = |c| result(Outcome::Invalid(c), None);
 
     // Step 1: NIP-01; key-states are verified by §9 instead.
     if let Err(c) = ev.check_nip01() {
@@ -73,7 +75,7 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
     let tracked: &Tracked = match tags.pq_id {
         Some(x) => match tracker.ids.get(&x) {
             Some(t) => t,
-            None => return result(Outcome::NeedState),
+            None => return result(Outcome::NeedState, Some(x)),
         },
         None => {
             // Rule 2: the home key, listed as a Schnorr hot key, and seen hosting the current
@@ -91,12 +93,16 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
             };
             match tracker.ids.values().find(home_hot_key) {
                 Some(t) => t,
-                None => return result(Outcome::NotPq),
+                None => return result(Outcome::NotPq, None),
             }
         }
     };
-    let flags =
-        |outcome| DailyResult { outcome, stale: is_stale(ev, tracked), tainted: tracked.tainted_epoch.is_some() };
+    let flags = |outcome| DailyResult {
+        outcome,
+        pq_id: Some(tracked.current.state.pq_id),
+        stale: is_stale(ev, tracked),
+        tainted: tracked.tainted_epoch.is_some(),
+    };
     // Step 4: select and check the key.
     let key = match &tags.pqsig {
         Some(p) => match check_pqsig(ev, tracked, p, tracker) {
