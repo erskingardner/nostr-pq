@@ -234,3 +234,39 @@ fn daily() {
         assert_eq!(tainted, c["tainted"].as_bool().unwrap(), "{}", c["name"]);
     }
 }
+
+#[test]
+fn nip44_v3() {
+    use nostr_pq::framing::sha256;
+    use nostr_pq::nip44v3;
+    let dehex = |v: &Value| hex::decode(st(v)).unwrap();
+    let v = load("nip44-v3.json");
+    for pair in arr(&v["padded_len"]) {
+        assert_eq!(nip44v3::calc_padded_len(pair[0].as_u64().unwrap()), pair[1].as_u64().unwrap());
+    }
+    for c in arr(&v["valid"]) {
+        let seed: [u8; 32] = dehex(&c["recipient_seed"]).try_into().unwrap();
+        let pk = dehex(&c["recipient_pk"]);
+        let eseed: [u8; 64] = dehex(&c["eseed"]).try_into().unwrap();
+        let nonce: [u8; 32] = dehex(&c["nonce"]).try_into().unwrap();
+        let pt = st(&c["plaintext"]);
+        let payload = nip44v3::encrypt_deterministic(pt, &pk, &eseed, &nonce).unwrap();
+        assert_eq!(payload, st(&c["payload"]), "{}", c["name"]);
+        assert_eq!(nip44v3::decrypt(&payload, &seed).unwrap(), pt, "{}", c["name"]);
+    }
+    for c in arr(&v["valid_long"]) {
+        let seed: [u8; 32] = dehex(&c["recipient_seed"]).try_into().unwrap();
+        let pk = dehex(&c["recipient_pk"]);
+        let eseed: [u8; 64] = dehex(&c["eseed"]).try_into().unwrap();
+        let nonce: [u8; 32] = dehex(&c["nonce"]).try_into().unwrap();
+        let pt = st(&c["plaintext_char"]).repeat(c["plaintext_len"].as_u64().unwrap() as usize);
+        let payload = nip44v3::encrypt_deterministic(&pt, &pk, &eseed, &nonce).unwrap();
+        assert_eq!(hex::encode(sha256(payload.as_bytes())), st(&c["payload_sha256"]), "{}", c["name"]);
+        assert_eq!(nip44v3::decrypt(&payload, &seed).unwrap(), pt, "{}", c["name"]);
+    }
+    for c in arr(&v["invalid_decrypt"]) {
+        let seed: [u8; 32] = dehex(&c["recipient_seed"]).try_into().unwrap();
+        let err = nip44v3::decrypt(st(&c["payload"]), &seed).unwrap_err().to_string();
+        assert_eq!(err, st(&c["error"]), "{}", c["name"]);
+    }
+}

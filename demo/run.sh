@@ -60,6 +60,12 @@ publish() {
   printf '%-4s  %-52s %s\n' "$mark" "$1" "$got"
 }
 field() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))$2)" "$1"; }
+check_resolved() {
+  step=$1; expect=$2; shift 2
+  got=$(cat "$@" | naq resolve | python3 -c 'import json,sys; lines=[json.loads(l) for l in sys.stdin if l.strip()]; print(lines[0]["content"] if len(lines)==1 else f"count={len(lines)}")')
+  case "$got" in *"$expect"*) mark=pass ;; *) mark=FAIL; fails=$((fails + 1)) ;; esac
+  printf '%-4s  %-52s %s\n' "$mark" "$step" "$got"
+}
 
 cd "$work"
 echo
@@ -70,6 +76,9 @@ naq genesis --signer signer.json --backup backup.json --home-secret "$(cat alice
 publish "key-state seq 0" ks0.json ok
 nak event -c "legacy note from Alice's npub" --sec "$(cat alice.sec)" </dev/null >legacy.json
 publish "legacy note from home (rule 2)" legacy.json ok
+now=$(date +%s)
+nak event -k 0 -c '{"name":"Alice (legacy)"}' --created-at $((now - 30)) --sec "$(cat alice.sec)" </dev/null >p0-home.json
+publish "legacy kind:0 from home" p0-home.json ok
 
 echo
 echo "== devices: a phone with a Schnorr key, a laptop with ML-DSA-44"
@@ -85,6 +94,9 @@ naq note --device laptop.json --key ml-dsa --content "gm, post-quantum" >n2.json
 publish "laptop note with pqsig (carrier key outside)" n2.json ok
 naq note --device phone.json --untagged --content "forgot the tag" >n3.json
 publish "phone note, untagged (not attributed; legacy)" n3.json ok
+naq note --device phone.json --event-kind 0 --created-at $((now - 20)) --content '{"name":"Alice (phone)"}' >p0-phone.json
+publish "phone kind:0, tagged" p0-phone.json ok
+check_resolved "resolved kind:0 merges home + phone -> phone" "Alice (phone)" ks0.json ks1.json ks2.json p0-home.json p0-phone.json
 
 echo
 echo "== attacks"
@@ -103,6 +115,10 @@ naq note --device phone.json --content "thief, now" >t1.json
 publish "thief posts with the phone key" t1.json "after_key_end"
 naq note --device phone.json --content "thief, backdated" --created-at $(($(date +%s) - 3600)) >t2.json
 publish "thief backdates before the revocation" t2.json "unverified"
+check_resolved "after phone revoked, kind:0 falls back to home" "Alice (legacy)" ks0.json ks1.json ks2.json ks3.json p0-home.json p0-phone.json
+naq note --device laptop.json --key ml-dsa --event-kind 0 --content '{"name":"Alice (laptop PQ)"}' >p0-laptop.json
+publish "laptop kind:0 with pqsig" p0-laptop.json ok
+check_resolved "laptop PQ kind:0 supersedes home" "Alice (laptop PQ)" ks0.json ks1.json ks2.json ks3.json p0-home.json p0-phone.json p0-laptop.json
 
 echo
 echo "== the signer may be compromised too: rotate to Root_1 from the offline backup"
@@ -111,6 +127,13 @@ publish "key-state epoch 1 under a new home" ks4.json ok
 publish "old epoch-0 state replayed" ks2.json "downgrade"
 naq note --device laptop.json --key ml-dsa --content "still me after rotation" >n4.json
 publish "laptop note after rotation" n4.json ok
+
+echo
+echo "== X-Wing encryption (NIP-44 v3)"
+ct=$(naq encrypt --signer signer.json --content "secret dm to Alice")
+pt=$(naq decrypt --backup backup.json --payload "$ct")
+case "$pt" in "secret dm to Alice") mark=pass ;; *) mark=FAIL; fails=$((fails + 1)) ;; esac
+printf '%-4s  %-52s %s (%d chars)\n' "$mark" "NIP-44 v3 encrypt to KEM_0 + decrypt from backup" "$pt" "${#ct}"
 
 if [ -n "${wok_pid:-}" ]; then
   echo

@@ -110,3 +110,15 @@ checks that the vectors are up to date and that every implementation reproduces 
      `carrier_secret`. It must come out identical.
 - Outcomes: `valid`, `valid_historical`, `unverified`, `unsupported`, `need_state`, `not_pq`,
   or `invalid:<code>` (the code is recommended, as in `keystate-invalid.json`).
+
+### `nip44-v3.json` (`spec/nip44-v3-draft.md`)
+- `padded_len[]`: `[unpadded_len, padded_len]` pairs covering NIP-44 padding buckets and the
+  65535/65536/65537 extended-prefix boundary.
+- `valid[]`: `{name, recipient_seed, recipient_pk, eseed, nonce, plaintext, payload}`:
+  deterministic X-Wing NIP-44 v3 encryption must reproduce `payload` byte for byte and decrypt
+  back to `plaintext`.
+- `valid_long[]`: `{name, recipient_seed, recipient_pk, eseed, nonce, plaintext_len,
+  plaintext_char, payload_sha256}`: extended-prefix payloads checked by SHA-256 of the Base64
+  payload and round-trip decryption.
+- `invalid_decrypt[]`: `{name, recipient_seed, payload, error}`: malformed, wrong-version,
+  tampered, and wrong-recipient payloads with their expected error code.

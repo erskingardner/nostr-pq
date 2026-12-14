@@ -13,6 +13,7 @@ const HANDLED: Record<string, string[]> = {
   'keystate-invalid.json': ['cases'],
   'keystate-sequence.json': ['cases'],
   'daily.json': ['cases', 'key_states', 'key_state_inputs'],
+  'nip44-v3.json': ['padded_len', 'valid', 'valid_long', 'invalid_decrypt'],
 };
 
 describe('vector coverage', () => {

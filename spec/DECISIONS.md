@@ -8,7 +8,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
 
 ## 1. Design decisions
 
-### D-001 · Option (b) for Schnorr hot keys on legacy relays (XX Open Question 1). *Provisional.*
+### D-001 · Option (b) for Schnorr hot keys on legacy relays (XX Open Question 3). *Provisional.*
 - **Picked:** each device signs with its own key in `pubkey` and adds `["pq_id", …]`.
   Upgraded clients aggregate those events under the identity (wire §10.1).
 - **Alternatives:** (a) only the existing npub signs until Phase 3.
@@ -73,7 +73,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   salt, so the two are independent. 12-word mnemonics are refused (XX: 128-bit entropy is too
   weak under Grover).
 
-### D-011 · The standby chain is mandatory at genesis (XX Open Question 6)
+### D-011 · The standby chain is mandatory at genesis (settled in XX.md)
 - **Alternatives:** an all-zero placeholder that disables rotation.
 - **Why:** simplest safe option. A placeholder would need a version flag in `pq_id`
   (mptfire M7) and removes all theft recovery. It costs `N` extra SLH-DSA keygens at genesis.
@@ -380,6 +380,20 @@ After M3, with both implementations written, five simplifications (author, 2026-
 - **Why:** owners who really need the space can drop old keys, and the cost (old events lose
   attribution) falls only on them. No new check or code.
 - **Cost:** none for verifiers; an owner who drops a key may lose history they wanted.
+
+### D-042 · Provisional NIP-44 v3 (X-Wing) encryption envelope (`spec/nip44-v3-draft.md`)
+- **Picked:** NIP-44 version byte `0x03`, identical padding (including the 6-byte extended length
+  prefix), HKDF-SHA256 (`salt = "nip44-v3"`), ChaCha20, HMAC-SHA256 (Encrypt-then-MAC), and
+  canonical padded Base64. Replaces static-static `secp256k1` ECDH with one-way X-Wing
+  encapsulation (`draft-connolly-cfrg-xwing-kem-11`, 1,120-byte `kem_ct` inline before `nonce`),
+  binding `aad_hash = SHA-256(enc("nip44-v3", [0x03], "x-wing", pk_R, kem_ct))` into both
+  HKDF-Expand `info` and HMAC input. No sender static key is bound (preserving NIP-59 gift-wrap
+  anonymity), and no `kem_key_id` is sent (recipients trial-decapsulate rotated `KEM_k` keys).
+- **Alternatives:** (A) ChaCha20-Poly1305 AEAD; (B) HPKE Base mode (`draft-ietf-hpke-pq`) with
+  X-Wing.
+- **Why:** staying on NIP-44's exact symmetric primitives adds zero new symmetric crypto to
+  existing NIP-44 libraries, keeps key-committing Encrypt-then-MAC and NIP-44 padding, and
+  satisfies every requirement in XX.md §Encryption (Phase 1).
 
 ## 2. Implementation disagreements (M3)
 

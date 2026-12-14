@@ -21,6 +21,7 @@ use nostr_pq::event::{Event, Tags, serialize};
 use nostr_pq::framing::{enc, h, sha256};
 use nostr_pq::identity::{is_off_secp256k1, pq_id_candidate};
 use nostr_pq::keystate::{key_id, verify_key_state};
+use nostr_pq::nip44v3;
 use nostr_pq::testvec::{Chain, ConfigJson, DailySigners, HotInput, StateInput};
 use nostr_pq::tracker::Tracker;
 use nostr_pq::transcript::{Purpose, digest, message};
@@ -135,6 +136,7 @@ fn main() {
         sequences(&ids),
     );
     write("daily.json", "daily event attribution and verification (wire §10)", daily(&ids));
+    write("nip44-v3.json", "NIP-44 v3 (X-Wing) encryption envelope (spec/nip44-v3-draft.md)", nip44_v3(&ids));
 }
 
 fn cfg_default() -> Config {
@@ -2257,4 +2259,109 @@ fn daily(ids: &Ids) -> Value {
         states.iter().map(|(k, v)| (*k, serde_json::to_value(v).unwrap())).collect();
     let inputs: BTreeMap<&str, &StateInput> = named.into_iter().map(|(n, i, _)| (n, i)).collect();
     json!({ "key_states": states_json, "key_state_inputs": inputs, "cases": out })
+}
+
+fn nip44_v3(ids: &Ids) -> Value {
+    let padded_len: Vec<Value> = [1u64, 16, 32, 33, 64, 65, 256, 257, 65535, 65536, 65537]
+        .into_iter()
+        .map(|n| json!([n, nip44v3::calc_padded_len(n)]))
+        .collect();
+
+    let kem_a0 = kem_seed(&ids.a.pq_seed, 0);
+    let kem_b0 = kem_seed(&ids.b.pq_seed, 0);
+    let pk_a0 = x_wing_public(&kem_a0);
+
+    let eseed = |i: u32| -> [u8; 64] {
+        let mut e = [0u8; 64];
+        e[..32].copy_from_slice(&test_bytes("nip44v3-eseed-a", i));
+        e[32..].copy_from_slice(&test_bytes("nip44v3-eseed-b", i));
+        e
+    };
+    let nonce = |i: u32| test_bytes("nip44v3-nonce", i);
+
+    let seal_sample = r#"{"id":"0000000000000000000000000000000000000000000000000000000000000000","pubkey":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","created_at":1800000000,"kind":13,"tags":[],"content":"gm","sig":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#;
+    let short_cases = [
+        ("minimal-1-byte", "a", 0u32),
+        ("utf8-dm", "gm ☕ \"pq\"\n", 1u32),
+        ("nip59-seal-json", seal_sample, 2u32),
+        ("bucket-boundary-32", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 3u32),
+        ("bucket-boundary-33", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 4u32),
+    ];
+    let valid: Vec<Value> = short_cases
+        .into_iter()
+        .map(|(name, pt, i)| {
+            let es = eseed(i);
+            let n = nonce(i);
+            let payload = nip44v3::encrypt_deterministic(pt, &pk_a0, &es, &n).unwrap();
+            assert_eq!(nip44v3::decrypt(&payload, &kem_a0).unwrap(), pt, "nip44v3 {name}");
+            json!({
+                "name": name,
+                "recipient_seed": hx(&kem_a0),
+                "recipient_pk": hx(&pk_a0),
+                "eseed": hx(&es),
+                "nonce": hx(&n),
+                "plaintext": pt,
+                "payload": payload,
+            })
+        })
+        .collect();
+
+    let valid_long: Vec<Value> = [(65535usize, 10u32), (65536, 11), (65537, 12)]
+        .into_iter()
+        .map(|(len, i)| {
+            let pt = "a".repeat(len);
+            let es = eseed(i);
+            let n = nonce(i);
+            let payload = nip44v3::encrypt_deterministic(&pt, &pk_a0, &es, &n).unwrap();
+            assert_eq!(nip44v3::decrypt(&payload, &kem_a0).unwrap(), pt, "nip44v3 long {len}");
+            json!({
+                "name": format!("extended-prefix-{len}"),
+                "recipient_seed": hx(&kem_a0),
+                "recipient_pk": hx(&pk_a0),
+                "eseed": hx(&es),
+                "nonce": hx(&n),
+                "plaintext_len": len,
+                "plaintext_char": "a",
+                "payload_sha256": hx(&sha256(payload.as_bytes())),
+            })
+        })
+        .collect();
+
+    let base_payload = nip44v3::encrypt_deterministic("hello", &pk_a0, &eseed(99), &nonce(99)).unwrap();
+    let base_raw = nostr_pq::encoding::b64_canonical(&base_payload).unwrap();
+    let flip = |idx: usize| -> String {
+        let mut r = base_raw.clone();
+        r[idx] ^= 0x01;
+        b64(&r)
+    };
+    let mut wrong_ver = base_raw.clone();
+    wrong_ver[0] = 0x02;
+
+    let inv_cases: Vec<(&str, String, [u8; 32], &str)> = vec![
+        ("empty", s(""), kem_a0, "unknown_version"),
+        ("hash-prefix", s("#future"), kem_a0, "unknown_version"),
+        ("too-short-b64", s("AAAA"), kem_a0, "invalid_payload"),
+        ("non-canonical-b64", format!("{base_payload} "), kem_a0, "invalid_payload"),
+        ("version-2", b64(&wrong_ver), kem_a0, "unknown_version"),
+        ("tampered-kem-ct", flip(10), kem_a0, "invalid_mac"),
+        ("tampered-nonce", flip(1 + nip44v3::CT_LEN + 5), kem_a0, "invalid_mac"),
+        ("tampered-ciphertext", flip(1 + nip44v3::CT_LEN + nip44v3::NONCE_LEN + 2), kem_a0, "invalid_mac"),
+        ("tampered-mac", flip(base_raw.len() - 1), kem_a0, "invalid_mac"),
+        ("wrong-recipient", base_payload, kem_b0, "invalid_mac"),
+    ];
+    let invalid_decrypt: Vec<Value> = inv_cases
+        .into_iter()
+        .map(|(name, payload, seed, expect)| {
+            let err = nip44v3::decrypt(&payload, &seed).unwrap_err().to_string();
+            assert_eq!(err, expect, "nip44v3 invalid {name}");
+            json!({ "name": name, "recipient_seed": hx(&seed), "payload": payload, "error": expect })
+        })
+        .collect();
+
+    json!({
+        "padded_len": padded_len,
+        "valid": valid,
+        "valid_long": valid_long,
+        "invalid_decrypt": invalid_decrypt,
+    })
 }

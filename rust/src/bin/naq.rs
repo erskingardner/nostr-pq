@@ -22,6 +22,8 @@ use nostr_pq::derive::{host_secret, kem_seed, pq_seed_from_mnemonic, root_seed};
 use nostr_pq::event::Event;
 use nostr_pq::identity::{PubKey, chain_commitments, compute_pq_id};
 use nostr_pq::keystate::{HotKey, KeyState, Status, key_id, verify_key_state};
+use nostr_pq::nip44v3;
+use nostr_pq::replaceable::resolve_replaceable;
 use nostr_pq::tracker::{Offer, Tracker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,10 +43,13 @@ const USAGE: &str = "usage: naq <command> [options]
   retire    --signer F KEY
   revoke    --signer F KEY [--at UNIX_TIME]
   rotate    --signer F --backup F [--new-home]
-  note      --device F --content TEXT [--key schnorr|ml-dsa] [--untagged] [--created-at T]
-            [--pq-id HEX --home HEX]                 (claim another identity)
+  note      --device F --content TEXT [--key schnorr|ml-dsa] [--event-kind N] [--d VAL]
+            [--untagged] [--created-at T] [--pq-id HEX --home HEX] (claim another identity)
   show      --signer F | --device F
   verify    [--now T]                                 (JSONL events on stdin)
+  resolve   [--now T]                                 (JSONL events on stdin -> winning replaceable events)
+  encrypt   (--signer F | --kem-pk HEX) --content TEXT
+  decrypt   --backup F --payload B64 [--max-kem N]    (tries KEM_N..KEM_0, default N=0)
 
 KEY is --key-id HEX, or --device F [--key schnorr|ml-dsa].
 Every command takes [--now UNIX_TIME] and [--kind N] (key-state kind, default 10203).
@@ -477,6 +482,8 @@ fn note(ctx: &Ctx, mut a: Args) {
     let dev: DeviceFile = read_json(&a.req("--device"));
     let content = a.req("--content");
     let which = a.get("--key").unwrap_or_else(|| "schnorr".into());
+    let event_kind = a.num("--event-kind").unwrap_or(1);
+    let d_tag = a.get("--d");
     let untagged = a.flag("--untagged");
     let created_at = a.num("--created-at").unwrap_or(ctx.now);
     // Claim an identity other than the device's own (to show what verifiers do with it).
@@ -489,11 +496,14 @@ fn note(ctx: &Ctx, mut a: Args) {
         _ => die("--key is schnorr or ml-dsa"),
     };
     let mut tags = vec![];
+    if let Some(d) = d_tag {
+        tags.push(vec!["d".into(), d]);
+    }
     if !untagged {
         let (Some(id), Some(home)) = (pq_id, home) else { die("device isn't authorized yet (naq authorize)") };
         tags.push(vec!["pq_id".into(), id, home]);
     }
-    let ev = sign_daily(&carrier, created_at, 1, tags, content, pq.as_ref(), RND);
+    let ev = sign_daily(&carrier, created_at, event_kind, tags, content, pq.as_ref(), RND);
     println!("{}", ev.to_json());
 }
 
@@ -568,6 +578,49 @@ fn verify(ctx: &Ctx, a: Args) {
     }
 }
 
+/// Read events (JSONL) and print the winning replaceable event per `(pq_id, slot)` as JSONL.
+fn resolve(ctx: &Ctx, a: Args) {
+    a.done();
+    let mut t = Tracker::new(ctx.cfg.clone());
+    let mut daily = vec![];
+    for line in std::io::stdin().lock().lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
+        let Ok(ev) = Event::from_json(&line) else { continue };
+        if ev.kind == ctx.cfg.kind_key_state {
+            t.offer(&ev);
+        } else {
+            daily.push(ev);
+        }
+    }
+    for (_, ev) in resolve_replaceable(&daily, ctx.now, &t, &NoAnchors) {
+        println!("{}", ev.to_json());
+    }
+}
+
+fn encrypt_cmd(ctx: &Ctx, mut a: Args) {
+    let content = a.req("--content");
+    let pk = if let Some(h) = a.get("--kem-pk") {
+        hex::decode(&h).unwrap_or_else(|_| die("--kem-pk: not hex"))
+    } else {
+        let signer: SignerFile = read_json(&a.req("--signer"));
+        let (s, _) = signer.current(ctx);
+        s.kem.unwrap_or_else(|| die("signer key-state has no KEM key"))
+    };
+    a.done();
+    let payload = nip44v3::encrypt(&content, &pk).unwrap_or_else(|e| die(&format!("encrypt: {e}")));
+    println!("{payload}");
+}
+
+fn decrypt_cmd(mut a: Args) {
+    let backup: BackupFile = read_json(&a.req("--backup"));
+    let payload = a.req("--payload");
+    let max_k = a.num("--max-kem").unwrap_or(0);
+    a.done();
+    let pq_seed: [u8; 32] = unhex(&backup.pq_seed, "pq_seed");
+    let seeds: Vec<[u8; 32]> = (0..=max_k).rev().map(|k| kem_seed(&pq_seed, k)).collect();
+    let (_, pt) = nip44v3::decrypt_any(&payload, &seeds).unwrap_or_else(|e| die(&format!("decrypt: {e}")));
+    println!("{pt}");
+}
+
 fn main() {
     let mut raw = std::env::args().skip(1);
     let Some(cmd) = raw.next() else { die(USAGE) };
@@ -589,6 +642,9 @@ fn main() {
         "note" => note(&ctx, a),
         "show" => show(&ctx, a),
         "verify" => verify(&ctx, a),
+        "resolve" => resolve(&ctx, a),
+        "encrypt" => encrypt_cmd(&ctx, a),
+        "decrypt" => decrypt_cmd(a),
         "help" | "--help" | "-h" => println!("{USAGE}"),
         _ => die(&format!("unknown command {cmd}\n{USAGE}")),
     }

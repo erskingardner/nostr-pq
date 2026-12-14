@@ -9,7 +9,8 @@ vectors in `vectors/` use. The two are meant to agree; a disagreement is a bug i
 Why each choice was made is in `DECISIONS.md`.
 
 Out of scope (interfaces only): the Phase 3 native envelope, OpenTimestamps proof formats,
-NIP-46 / NIP-55 signer RPCs, and the X-Wing message envelope.
+and NIP-46 / NIP-55 signer RPCs. The provisional X-Wing encryption envelope is specified
+separately in `spec/nip44-v3-draft.md`.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -865,16 +866,23 @@ contacts.
    can't rotate again. A later version could let the last root sign a fresh commitment.
 3. **Replaceable events under option (b).** How upgraded clients merge `kind: 0`, `3`, `10002`
    and similar events published by several device keys of one identity (proposed: latest
-   `created_at` among `valid` events attributed to the identity). Not pinned yet.
+   `created_at` among `valid` and `valid_historical` events attributed to the identity, with
+   NIP-01's lowest-`id` tie-break). Provisional; a reference client-side resolver lives in
+   `rust/src/replaceable.rs` and `ts/src/replaceable.ts` (and `naq resolve` in `demo/run.sh`).
 4. **Home-slot squatting (accepted limitation).** A thief holding both the home key and the
    current root (one signer app) can keep replacing the home copy on legacy relays. The owner
    recovers by rotating and moving home (§12); the rotation wins for every verifier that sees it.
    Not mitigated further.
-5. **OpenTimestamps profile, sunset date, default `exp`, NIP-19 prefixes, NIP-49 v2:** deferred.
+5. **Backdated revocations (accepted limitation).** Whoever holds the current root can revoke a
+   key with an early `revoked_at`, making the owner's own unanchored events from that key
+   `unverified`. Revocations persist across rotations, so this can't be undone; anchored events
+   are unaffected. Deliberate: losing proof of authorship is safer than attributing a thief's
+   events.
+6. **OpenTimestamps profile, sunset date, default `exp`, NIP-19 prefixes, NIP-49 v2:** deferred.
    That includes how verifiers find attestations for home copies (§10.1 rule 2), for example
    NIP-03 attestation events.
-6. **Strict tags** (D-008) mean any key-state extension needs a new `VERSION_TAG`.
-7. **`kem` index.** Restoring historical KEM keys requires trying `kem/0 … kem/k`; the state
+7. **Strict tags** (D-008) mean any key-state extension needs a new `VERSION_TAG`.
+8. **`kem` index.** Restoring historical KEM keys requires trying `kem/0 … kem/k`; the state
    doesn't record `k`.
 
 ## Changelog

@@ -11,3 +11,5 @@ export * from './transcript.ts'; // §8
 export * from './keystate.ts'; // §7, §9.1
 export * from './verifier.ts'; // §9.2
 export * from './daily.ts'; // §9.3, §10
+export * from './replaceable.ts'; // §14 #3
+export * from './nip44v3.ts'; // spec/nip44-v3-draft.md
