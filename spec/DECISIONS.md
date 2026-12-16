@@ -119,7 +119,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
   transcript strips them wherever they are, so position is purely a canonicality rule. A
   key-state can't carry `pqsig`, because `rootsig` already makes it PQ-authenticated.
 
-### D-016 · One home copy named in the state; mirrors optional (v0.2)
+### D-016 · One home copy named in the state; mirrors optional (v0.2) *(indexed-tag rejection superseded by D-043)*
 - **Picked:** the key-state carries `["home", <x-only pubkey>]` under the root signature. The
   owner publishes every state under that key; daily events carry
   `["pq_id", <pq_id>, <home>]`. Lookup is `authors = [home hint]`, plus the home named inside
@@ -228,7 +228,7 @@ Section 2 logs disagreements found while building the second implementation (M3)
 - **Why:** nothing is deployed; only local test relays and generated keys are used. The bytes
   get re-labelled once, when this becomes a companion NIP.
 
-### D-032 · `home` and daily `pq_id` tag shapes (v0.2)
+### D-032 · `home` and daily `pq_id` tag shapes (v0.2) *(tag name superseded by D-043)*
 - **Picked:** key-state `["home", <hex 32>]`, exactly one, a valid x-only point. Daily
   `["pq_id", <pq_id>, <home>]`, exactly three elements.
 - **Alternatives:** a relay hint as a third element; home as an optional tag defaulting to
@@ -273,7 +273,7 @@ can reproduce exactly. All are now in the wire spec.
 - **Vector-only fixed randomness:** vectors may sign with caller-supplied randomness to show
   that verifiers don't assume determinism (`full-epoch0-mirror`).
 
-### D-036 · No redundant fields on the wire; attribution through `home` only (v0.3)
+### D-036 · No redundant fields on the wire; attribution through `home` only (v0.3) *(`home_seen` / rule 2 superseded by D-044)*
 After M3, with both implementations written, five simplifications (author, 2026-12-10):
 - **Picked:**
   - `hot` is `["hot", alg, b64(pk), status, time?]`; entries are sorted by the *computed*
@@ -349,7 +349,7 @@ After M3, with both implementations written, five simplifications (author, 2026-
   relays that accept the size.
 - **Cost:** a valid state may not propagate on relays that implement just the floor.
 
-### D-040 · After the sunset, a home binding needs a home copy anchored before the sunset (v0.4)
+### D-040 · After the sunset, a home binding needs a home copy anchored before the sunset (v0.4) *(superseded by D-044, D-045, D-046)*
 - **Picked** (XX.md): after `sunset[schnorr-secp256k1]`, §10.1 rule 2 binds an untagged event
   with author `H` to identity `X` only if, besides the v0.3 conditions, the verifier has a
   §9.1-valid key-state `S` of `X`, of any `(e, seq)`, with `S.pubkey == H`, `S.home == H`, and
@@ -394,6 +394,70 @@ After M3, with both implementations written, five simplifications (author, 2026-
 - **Why:** staying on NIP-44's exact symmetric primitives adds zero new symmetric crypto to
   existing NIP-44 libraries, keeps key-committing Encrypt-then-MAC and NIP-44 padding, and
   satisfies every requirement in XX.md §Encryption (Phase 1).
+
+### D-043 · Rename `pq_id` tag to `Q` in key-states and daily events (v0.5)
+- **Picked** (XX.md; supersedes D-016's rejection of an indexed tag and D-032's tag name):
+  key-states carry `["Q", <hex 32: pq_id>, <hex 1: nonce>]` and daily events carry
+  `["Q", <hex 32: pq_id>, <hex 32: home>]`. Same positions, counts and rules. The concept,
+  domain labels (`nostr-pq-v1/pq-id`, etc.), `VERSION_TAG`, and reason code strings
+  (`bad_pq_id_tag`, `multiple_pq_id_tags`, `pqsig_without_pq_id`) stay unchanged. Legacy `pq_id`
+  tags are no longer recognized (no compatibility path).
+- **Alternatives:** keep `pq_id` and rely on `authors: [home]` only; support both `Q` and
+  `pq_id` during a transition.
+- **Why:** NIP-01 relays index single-letter tags, so `{"#Q": [pq_id]}` finds an identity's
+  tagged events from every device and `{"kinds": [10203], "#Q": [pq_id]}` finds its key-states
+  whichever key hosts them (even after a thief overwrites the home slot). Nothing is deployed
+  yet (D-031), so a clean break avoids a compatibility branch.
+- **Cost:** every signed event's bytes change (4 bytes smaller), so all event vectors are
+  regenerated.
+
+### D-044 · Persistent binding rule replaces `home_seen` (v0.5)
+- **Picked** (XX.md; supersedes D-036's `home_seen` flag and extends D-040): a **home copy** of
+  `X` under `k` is any §9.1-valid key-state of `X`, of any `(root_epoch, seq)`, with
+  `pubkey == home == k` (recorded before S2–S5, so copies of older, forked, or
+  revocation-dropping states count). A secp256k1 key `k` is **bound** to `X` when (1) the
+  verifier holds a home copy of `X` under `k` (and after `sunset[schnorr-secp256k1]`, one
+  `anchored_before` the sunset), and (2) `X`'s current state `C` still names `k` as `home` or as
+  a `schnorr-secp256k1` hot entry of any status. Attribution rule 2 applies when `E.pubkey` is
+  bound to `X` and listed in `C` as a `schnorr-secp256k1` hot key. `resolve(k)` returns `X` if
+  `k` is bound to `X`, or `k` itself otherwise (an off-curve `k` is already a `pq_id`).
+- **Alternatives:** v0.3/v0.4 `home_seen` on the current state's `home` only.
+- **Why:** under v0.4, once an owner revoked a stolen npub and moved `home` to a new key, the
+  old npub's untagged events flipped to `not_pq` and looked like an ordinary account. Keeping
+  the binding for as long as `C` names `k` ensures revocations survive moving home, while
+  allowing an owner to release a key on purpose by moving home and dropping its `retired` entry.
+- **Cost:** `home-copy-of-fork`, `home-copy-of-older-state`, and `home-copy-dropping-revocation`
+  now bind `k` (any valid home copy proves `k`'s consent to `X`, even if S3–S5 don't adopt it).
+
+### D-045 · Conflicting claims go to the earliest claim time; conflicts are exposed (v0.5)
+- **Picked** (XX.md; supersedes D-035/D-040's smallest-`pq_id`-only tie-break): when multiple
+  identities meet both binding conditions for `k`, `k` is bound to the one with the smallest
+  `(claim_time(X, k), pq_id)`, where `claim_time(X, k)` is the minimum of `anchor_time(S)` and
+  `first_received_at(S)` across all recorded home copies `S` of `X` under `k`. Verifiers MUST
+  expose whether a conflict exists (`conflict: bool` on both `resolve(k)` and rule-2 daily
+  verification) so clients can warn. Verifiers MUST keep the earliest claim time per `(pq_id, k)`
+  rather than discarding copies once any one is anchored before the sunset.
+- **Alternatives:** smallest `pq_id` alone (v0.4).
+- **Why:** a thief holding a stolen npub can publish a real home copy for their own identity and
+  grind a smaller `pq_id` in ~2 tries. Earliest claim time lets an owner's anchored (or earlier
+  received) genesis home copy beat a later thief regardless of `pq_id`.
+- **Cost:** the oracle must return a timestamp rather than a boolean (D-046), and trackers must
+  record `first_received_at` for each key-state offered.
+
+### D-046 · Oracle returns anchor time; verifier's own receipt record counts as an anchor (v0.5)
+- **Picked** (XX.md; extends D-040): the history oracle exposes `anchor_time(E) -> Option<u64>`
+  (earliest Bitcoin block time of a valid NIP-03 v2 OTS attestation). `anchored_before(E, t)` is
+  true iff `anchor_time(E) < t` OR this verifier itself received `E` strictly before `t` by its
+  own clock and recorded it. Never use `created_at` or another party's claim. Both `offer`
+  (key-states) and `verify_daily` (optional) take a `received_at` timestamp; in vectors, an
+  omitted receipt time defaults to `now`.
+- **Alternatives:** OTS-only boolean oracle `anchored_before(E, t) -> bool` (v0.4).
+- **Why:** ordering conflicting claims (D-045) requires comparing claim times, not just checking
+  against a threshold; and a client or relay that already received an event before its key was
+  revoked (or before sunset) doesn't need OpenTimestamps to keep trusting it.
+- **Cost:** verifiers that want local receipt-time protection for historical events must persist
+  first-seen times; write-policy plugins without access to the relay's event store can only
+  record receipt times for events they have seen themselves.
 
 ## 2. Implementation disagreements (M3)
 
