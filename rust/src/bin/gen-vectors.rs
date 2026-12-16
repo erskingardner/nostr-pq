@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const SPEC_VERSION: &str = "0.4";
+const SPEC_VERSION: &str = "0.5";
 const T0: u64 = 1_800_000_000; // 2027-01-15T08:00:00Z
 const DAY: u64 = 86_400;
 const DET: Randomness = Randomness::Deterministic;
@@ -635,7 +635,7 @@ impl<'a> Base<'a> {
 
     /// Sign `tags` (without rootsig) as a key-state: rootsig, then id and outer sig.
     fn forge(&self, mut tags: Tags, o: &Forge) -> Event {
-        let claimed = tags.iter().find(|t| t[0] == "pq_id" && t.len() > 1).map(|t| t[1].clone());
+        let claimed = tags.iter().find(|t| t[0] == "Q" && t.len() > 1).map(|t| t[1].clone());
         let subject = o.subject.clone().or(claimed).unwrap_or_else(|| hx(&self.chain.pq_id));
         let d = digest(&subject, o.created_at, o.kind, &tags, &o.content);
         let sig = o.signer.sign(&message(o.purpose, Alg::SlhDsaSha2_256s, None, &d), DET);
@@ -798,6 +798,14 @@ fn keystate_invalid(ids: &Ids) -> Value {
     );
     n.add("seq-before-root-epoch", BadTagStructure, &cfg, &b.with_tags(|t| t.swap(2, 3)));
     n.add("unknown-tag", BadTagStructure, &cfg, &b.with_tags(|t| t.push(tag(&["client", "x"]))));
+    n.add(
+        "legacy-pq-id-tag",
+        BadTagStructure,
+        &cfg,
+        &b.with_tags(|t| {
+            t[1][0] = s("pq_id");
+        }),
+    );
     n.add("alt-tag", BadTagStructure, &cfg, &b.with_tags(|t| t.insert(1, tag(&["alt", "nostr-pq key-state"]))));
     n.add(
         "pqsig-in-key-state",
@@ -1526,7 +1534,7 @@ fn sequences(ids: &Ids) -> Value {
             let steps: Vec<Value> = steps
                 .into_iter()
                 .map(|(ev, expect)| {
-                    let got = tr.offer(&ev).as_string();
+                    let got = tr.offer(&ev, ev.created_at).as_string();
                     assert_eq!(got, expect, "sequence {name}");
                     let t = tr.ids.values().next().expect("one identity");
                     json!({
@@ -1547,8 +1555,8 @@ fn sequences(ids: &Ids) -> Value {
 struct Anchors(BTreeMap<String, u64>);
 
 impl History for Anchors {
-    fn anchored_before(&self, ev: &Event, t: u64) -> bool {
-        self.0.get(&ev.id).is_some_and(|&a| a < t)
+    fn anchor_time(&self, id: &str, _sig: &str) -> Option<u64> {
+        self.0.get(id).copied()
     }
 }
 
@@ -1557,18 +1565,21 @@ struct DailyCase {
     cfg: Config,
     now: u64,
     states: Vec<&'static str>,
+    state_received_at: BTreeMap<String, u64>,
     anchors: BTreeMap<String, u64>,
+    received_at: Option<u64>,
     event: Result<Event, String>, // Err: raw JSON text
     signers: Option<DailySigners>,
     expect: &'static str,
     stale: bool,
     tainted: bool,
+    conflict: bool,
 }
 
 fn daily(ids: &Ids) -> Value {
     let a = &ids.a;
     let home = npub(&sk_s(0));
-    let pq_tag = || vec![s("pq_id"), a.pq_id_hex(), hx(&home)];
+    let pq_tag = || vec![s("Q"), a.pq_id_hex(), hx(&home)];
     // D0: A's state that every case verifies against.
     let mut d0 = a_input(
         ids,
@@ -1627,16 +1638,24 @@ fn daily(ids: &Ids) -> Value {
     d0_moved.hot.push(hot(Alg::SchnorrSecp256k1, new_home, "active", Some(T0 + 90 * DAY)));
     let mut d0_moved_home = d0_moved.clone();
     d0_moved_home.host_secret = hx(&new_home);
+    // Home moved to new_home AND old npub S0 revoked at T0 + DAY.
+    let mut d0_moved_s0_revoked = d0_moved_home.clone();
+    d0_moved_s0_revoked.hot[0] = schnorr(0, "revoked", Some(T0 + DAY));
+    // Home moved to new_home AND old npub S0's retired entry dropped.
+    let mut d0_moved_s0_dropped = d0_moved_home.clone();
+    d0_moved_s0_dropped.hot.remove(0);
     // The next state adds ML-DSA-65 and ML-DSA-87 keys (optional algorithms), under home.
     let mut d0_levels = d0.clone();
     d0_levels.seq = 2;
     d0_levels.created_at = T0 + DAY;
     d0_levels.hot.push(pq_hot(Alg::MlDsa65, 0, "active", None));
     d0_levels.hot.push(pq_hot(Alg::MlDsa87, 0, "active", None));
-    // After a secp256k1 break: identity C (whose pq_id sorts before A's) names A's home S0 as
-    // home, revokes it, and publishes under S0 with a forged signature (here: S0's test key).
+    // After a secp256k1 break (or npub theft): identity C (whose pq_id sorts before A's) names
+    // A's home S0 as home, revokes it, and publishes under S0.
     assert!(ids.c.chain.pq_id < a.chain.pq_id, "the forger's pq_id must win the tie-break");
     let forged = input(&ids.c, 0, 1, T0 + 2 * DAY, sk_s(0), vec![schnorr(0, "revoked", Some(T0 - DAY))]);
+    // Same thief identity C, but with a backdated created_at earlier than A's T0.
+    let backdated = input(&ids.c, 0, 1, T0 - 2 * DAY, sk_s(0), vec![schnorr(0, "revoked", Some(T0 - 3 * DAY))]);
     let mut states: BTreeMap<&str, Event> = BTreeMap::new();
     let named = [
         ("A", &d0, &a.chain),
@@ -1652,8 +1671,11 @@ fn daily(ids: &Ids) -> Value {
         ("A-unrevokes-S2", &d0_unrevoke, &a.chain),
         ("A-home-moved-mirror", &d0_moved, &a.chain),
         ("A-home-moved", &d0_moved_home, &a.chain),
+        ("A-home-moved-s0-revoked", &d0_moved_s0_revoked, &a.chain),
+        ("A-home-moved-s0-dropped", &d0_moved_s0_dropped, &a.chain),
         ("A-ml-dsa-65-87", &d0_levels, &a.chain),
         ("C-forged-S0-home", &forged, &ids.c.chain),
+        ("C-backdated-S0-home", &backdated, &ids.c.chain),
     ];
     for (name, input, chain) in named {
         states.insert(name, input.build_with(chain, &cfg_default()));
@@ -1696,12 +1718,15 @@ fn daily(ids: &Ids) -> Value {
             cfg: cfg.clone(),
             now,
             states: states.to_vec(),
+            state_received_at: BTreeMap::new(),
             anchors,
+            received_at: None,
             event: Ok(ev),
             signers,
             expect,
             stale,
             tainted,
+            conflict: false,
         });
     };
     let c = cfg_default();
@@ -1721,7 +1746,7 @@ fn daily(ids: &Ids) -> Value {
     let (e, sg) = honest(stranger, T0 + 3600, vec![], None);
     push("stranger-untagged", &c, now, &["A"], &[], e, Some(sg), "not_pq", false, false);
     let b_home = npub(&host_secret(&ids.b.pq_seed, 0).unwrap());
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("pq_id"), ids.b.pq_id_hex(), hx(&b_home)]], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("Q"), ids.b.pq_id_hex(), hx(&b_home)]], None);
     push("unknown-identity", &c, now, &["A"], &[], e, Some(sg), "need_state", false, false);
     let (e, sg) = honest(sk_s(3), T0 + 3600, vec![pq_tag()], None);
     push("device-tagged", &c, now, &["A"], &[], e, Some(sg), "valid", false, false);
@@ -1852,12 +1877,16 @@ fn daily(ids: &Ids) -> Value {
     // Tag rules.
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), pq_tag()], None);
     push("pq-id-twice", &c, now, &["A"], &[], e, Some(sg), "invalid:multiple_pq_id_tags", false, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("pq_id"), hx(&home), hx(&home)]], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("Q"), hx(&home), hx(&home)]], None);
     push("pq-id-on-curve", &c, now, &["A"], &[], e, Some(sg), "invalid:bad_pq_id_tag", false, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("pq_id"), a.pq_id_hex()]], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("Q"), a.pq_id_hex()]], None);
     push("pq-id-tag-without-home", &c, now, &["A"], &[], e, Some(sg), "invalid:bad_pq_id_tag", false, false);
-    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("pq_id"), a.pq_id_hex(), hx(&off_curve("off-curve"))]], None);
+    let (e, sg) = honest(sk_s(0), T0 + 3600, vec![vec![s("Q"), a.pq_id_hex(), hx(&off_curve("off-curve"))]], None);
     push("pq-id-tag-home-off-curve", &c, now, &["A"], &[], e, Some(sg), "invalid:bad_pq_id_tag", false, false);
+    let (e, sg) = honest(sk_s(3), T0 + 3600, vec![vec![s("pq_id"), a.pq_id_hex(), hx(&home)]], None);
+    push("legacy-pq-id-tag-device", &c, now, &["A"], &[], e, Some(sg), "not_pq", false, false);
+    let (e, sg) = honest(carrier, T0 + 3600, vec![vec![s("pq_id"), a.pq_id_hex(), hx(&home)]], Some(0));
+    push("legacy-pq-id-tag-with-pqsig", &c, now, &["A"], &[], e, Some(sg), "invalid:pqsig_without_pq_id", false, false);
     let (e, sg) = honest(sk_s(0), T0 + 3600, vec![pq_tag(), tag(&["rootsig", "AAAA"])], None);
     push("rootsig-in-daily", &c, now, &["A"], &[], e, Some(sg), "invalid:rootsig_in_daily_event", false, false);
     let e = sign_daily(&kp(&sk_s(0)), T0 + 3600, c.kind_key_state, vec![pq_tag()], content.clone(), None, DET);
@@ -1982,16 +2011,9 @@ fn daily(ids: &Ids) -> Value {
         "valid_historical",
     );
     post("post-sunset-forged-home-copy-only", after, &["C-forged-S0-home"], &[u_anchor], "not_pq");
-    // Before the sunset the anchor isn't needed, and the v0.3 rules apply unchanged: the
-    // forged copy is the home key's consent, and the smallest pq_id wins.
+    // Before the sunset both A and C qualify, and earliest claim wins: A is anchored at
+    // T0 + DAY while C is unanchored (receipt = now = T0 + 10*DAY), so A wins with conflict.
     post("pre-sunset-home-not-anchored", T0 + 10 * DAY, &["A"], &[], "valid");
-    post(
-        "pre-sunset-forged-home-copy",
-        T0 + 10 * DAY,
-        &["A", "C-forged-S0-home"],
-        &[early("A")],
-        "invalid:after_key_end",
-    );
     // The anchored copy arrives after a newer state, so S3 ignores it; it still counts.
     post(
         "post-sunset-older-home-copy-offered-late",
@@ -2090,11 +2112,11 @@ fn daily(ids: &Ids) -> Value {
     let (e, g) = u();
     push("hot-key-copy-is-not-home", &c, now, &["A-host-S3"], &[], e, g, "not_pq", false, false);
     let (e, g) = u();
-    push("home-copy-of-fork", &c, now, &["A-mirror", "A-fork"], &[], e, g, "not_pq", false, false);
+    push("home-copy-of-fork", &c, now, &["A-mirror", "A-fork"], &[], e, g, "valid", false, true);
     let (e, g) = u();
-    push("home-copy-of-older-state", &c, now, &["A-next-mirror", "A"], &[], e, g, "not_pq", false, false);
+    push("home-copy-of-older-state", &c, now, &["A-next-mirror", "A"], &[], e, g, "valid", false, false);
     let (e, g) = u();
-    push("home-copy-dropping-revocation", &c, now, &["A-mirror", "A-unrevokes-S2"], &[], e, g, "not_pq", false, false);
+    push("home-copy-dropping-revocation", &c, now, &["A-mirror", "A-unrevokes-S2"], &[], e, g, "valid", false, false);
     let (e, g) = honest(new_home, T0 + 3600, vec![], None);
     push("moved-home-only-mirrored", &c, now, &["A", "A-home-moved-mirror"], &[], e, Some(g), "not_pq", false, false);
     let (e, g) = honest(new_home, T0 + 3600, vec![], None);
@@ -2215,39 +2237,234 @@ fn daily(ids: &Ids) -> Value {
         cfg: c.clone(),
         now,
         states: vec!["A"],
+        state_received_at: BTreeMap::new(),
         anchors: BTreeMap::new(),
+        received_at: None,
         event: Err(raw),
         signers: None,
         expect: "invalid:bad_event_json",
         stale: false,
         tainted: false,
+        conflict: false,
     });
+
+    // v0.5 pre-sunset conflicting claim (A anchored earlier than C's receipt = now).
+    let (e, g) = u();
+    cases.push(DailyCase {
+        name: "pre-sunset-forged-home-copy",
+        cfg: sunset.clone(),
+        now: T0 + 10 * DAY,
+        states: vec!["A", "C-forged-S0-home"],
+        state_received_at: BTreeMap::new(),
+        anchors: BTreeMap::from([(states["A"].id.clone(), T0 + DAY)]),
+        received_at: None,
+        event: Ok(e),
+        signers: g,
+        expect: "valid",
+        stale: false,
+        tainted: false,
+        conflict: true,
+    });
+
+    // v0.5 bindings: moving home keeps binding while old npub is listed; dropping retired entry releases it.
+    let (e, g) = honest(sk_s(0), T0 + DAY, vec![], None);
+    cases.push(DailyCase {
+        name: "moved-home-revoked-old-npub-after",
+        cfg: c.clone(),
+        now: T0 + 2 * DAY,
+        states: vec!["A", "A-home-moved-s0-revoked"],
+        state_received_at: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+        received_at: None,
+        event: Ok(e),
+        signers: Some(g),
+        expect: "invalid:after_key_end",
+        stale: false,
+        tainted: false,
+        conflict: false,
+    });
+    let (e, g) = honest(sk_s(0), T0 + 3600, vec![], None);
+    cases.push(DailyCase {
+        name: "moved-home-revoked-old-npub-before-unanchored",
+        cfg: c.clone(),
+        now: T0 + 2 * DAY,
+        states: vec!["A", "A-home-moved-s0-revoked"],
+        state_received_at: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+        received_at: None,
+        event: Ok(e.clone()),
+        signers: Some(g.clone()),
+        expect: "unverified",
+        stale: false,
+        tainted: false,
+        conflict: false,
+    });
+    cases.push(DailyCase {
+        name: "moved-home-revoked-old-npub-before-received",
+        cfg: c.clone(),
+        now: T0 + 2 * DAY,
+        states: vec!["A", "A-home-moved-s0-revoked"],
+        state_received_at: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+        received_at: Some(T0 + 3600),
+        event: Ok(e),
+        signers: Some(g),
+        expect: "valid_historical",
+        stale: false,
+        tainted: false,
+        conflict: false,
+    });
+    let (e, g) = u();
+    cases.push(DailyCase {
+        name: "moved-home-old-npub-dropped",
+        cfg: c.clone(),
+        now: T0 + 2 * DAY,
+        states: vec!["A", "A-home-moved-s0-dropped"],
+        state_received_at: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+        received_at: None,
+        event: Ok(e),
+        signers: g,
+        expect: "not_pq",
+        stale: false,
+        tainted: false,
+        conflict: false,
+    });
+
+    // v0.5 conflicting claims: earliest provable claim time wins (OTS or receipt); tie -> smallest pq_id.
+    let mut push_claim = |name: &'static str,
+                          st_list: &[&'static str],
+                          st_rcpt: &[(&str, u64)],
+                          anchors: &[(&Event, u64)],
+                          expect: &'static str| {
+        let (e, g) = u();
+        cases.push(DailyCase {
+            name,
+            cfg: c.clone(),
+            now,
+            states: st_list.to_vec(),
+            state_received_at: st_rcpt.iter().map(|(k, t)| (s(k), *t)).collect(),
+            anchors: anchors.iter().map(|(ev, t)| (ev.id.clone(), *t)).collect(),
+            received_at: None,
+            event: Ok(e),
+            signers: g,
+            expect,
+            stale: false,
+            tainted: false,
+            conflict: true,
+        });
+    };
+    push_claim(
+        "thief-smaller-pq-id-later-claim",
+        &["A", "C-forged-S0-home"],
+        &[("A", T0 + 100), ("C-forged-S0-home", T0 + 200)],
+        &[],
+        "valid",
+    );
+    push_claim(
+        "thief-smaller-pq-id-later-claim-reversed",
+        &["C-forged-S0-home", "A"],
+        &[("A", T0 + 100), ("C-forged-S0-home", T0 + 200)],
+        &[],
+        "valid",
+    );
+    push_claim(
+        "claim-anchor-vs-anchor",
+        &["C-forged-S0-home", "A"],
+        &[],
+        &[(&states["A"], T0 + 100), (&states["C-forged-S0-home"], T0 + 200)],
+        "valid",
+    );
+    push_claim(
+        "claim-receipt-vs-anchor",
+        &["A", "C-forged-S0-home"],
+        &[("A", T0 + 100)],
+        &[(&states["C-forged-S0-home"], T0 + 200)],
+        "valid",
+    );
+    push_claim(
+        "claim-exact-tie",
+        &["A", "C-forged-S0-home"],
+        &[],
+        &[(&states["A"], T0 + 100), (&states["C-forged-S0-home"], T0 + 100)],
+        "invalid:after_key_end",
+    );
+    push_claim(
+        "claim-thief-received-first-owner-anchored",
+        &["C-forged-S0-home", "A"],
+        &[("C-forged-S0-home", T0 + 200), ("A", T0 + 300)],
+        &[(&states["A"], T0 + 100)],
+        "valid",
+    );
+    push_claim(
+        "claim-thief-backdated-created-at-loses-to-receipt",
+        &["C-backdated-S0-home", "A"],
+        &[("A", T0 + 100), ("C-backdated-S0-home", T0 + 200)],
+        &[],
+        "valid",
+    );
+
+    // v0.5 receipt anchors on daily events from a revoked key (revoked_at = T0 - 5*DAY).
+    let (rev_r, rev_sg) = honest(sk_s(2), T0 - 6 * DAY, vec![pq_tag()], None);
+    for (name, rcpt, expect) in [
+        ("classical-revoked-received-before", T0 - 5 * DAY - 1, "valid_historical"),
+        ("classical-revoked-received-at", T0 - 5 * DAY, "unverified"),
+        ("classical-revoked-received-after", T0 - 5 * DAY + 1, "unverified"),
+    ] {
+        cases.push(DailyCase {
+            name,
+            cfg: c.clone(),
+            now,
+            states: vec!["A"],
+            state_received_at: BTreeMap::new(),
+            anchors: BTreeMap::new(),
+            received_at: Some(rcpt),
+            event: Ok(rev_r.clone()),
+            signers: Some(rev_sg.clone()),
+            expect,
+            stale: false,
+            tainted: false,
+            conflict: false,
+        });
+    }
 
     let out: Vec<Value> = cases
         .iter()
         .map(|dc| {
             let mut tr = Tracker::new(dc.cfg.clone());
             for st in &dc.states {
-                let r = tr.offer(&states[st]).as_string();
+                let rcpt = dc.state_received_at.get(*st).copied().unwrap_or(dc.now);
+                let r = tr.offer(&states[st], rcpt).as_string();
                 assert!(!r.starts_with("rejected"), "{}: state {st}: {r}", dc.name);
             }
-            let (outcome, stale, tainted) = match &dc.event {
+            let (outcome, stale, tainted, conflict) = match &dc.event {
                 Ok(ev) => {
-                    let r = verify_daily(ev, dc.now, &tr, &Anchors(dc.anchors.clone()));
+                    let r = verify_daily(ev, dc.now, dc.received_at, &tr, &Anchors(dc.anchors.clone()));
                     if let Some(sg) = &dc.signers {
                         assert_eq!(&sg.rebuild(ev), ev, "{}: rebuild", dc.name);
                     }
-                    (r.outcome.as_string(), r.stale, r.tainted)
+                    (r.outcome.as_string(), r.stale, r.tainted, r.conflict)
                 }
-                Err(raw) => (format!("invalid:{}", Event::from_json(raw).unwrap_err()), false, false),
+                Err(raw) => (format!("invalid:{}", Event::from_json(raw).unwrap_err()), false, false, false),
             };
-            assert_eq!((outcome.as_str(), stale, tainted), (dc.expect, dc.stale, dc.tainted), "daily {}", dc.name);
+            assert_eq!(
+                (outcome.as_str(), stale, tainted, conflict),
+                (dc.expect, dc.stale, dc.tainted, dc.conflict),
+                "daily {}",
+                dc.name
+            );
             let mut v = json!({
                 "name": dc.name, "config": cfg_json(&dc.cfg), "now": dc.now, "key_states": dc.states,
                 "anchors": dc.anchors, "signers": dc.signers,
-                "outcome": outcome, "stale": stale, "tainted": tainted,
+                "outcome": outcome, "stale": stale, "tainted": tainted, "conflict": conflict,
             });
             let o = v.as_object_mut().unwrap();
+            if !dc.state_received_at.is_empty() {
+                o.insert(s("key_state_received_at"), json!(dc.state_received_at));
+            }
+            if let Some(r) = dc.received_at {
+                o.insert(s("received_at"), json!(r));
+            }
             match &dc.event {
                 Ok(ev) => o.insert(s("event"), serde_json::to_value(ev).unwrap()),
                 Err(raw) => o.insert(s("event_json"), json!(raw)),

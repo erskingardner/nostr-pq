@@ -224,9 +224,9 @@ impl SignerFile {
         // Refuse to save anything a verifier holding the previous state wouldn't accept.
         let mut t = Tracker::new(ctx.cfg.clone());
         if prev_created_at.is_some() {
-            t.offer(&Event::from_json(&self.state.to_string()).unwrap());
+            t.offer(&Event::from_json(&self.state.to_string()).unwrap(), ctx.now);
         }
-        match t.offer(&ev) {
+        match t.offer(&ev, ctx.now) {
             Offer::Accepted => {}
             other => die(&format!("refusing to publish: the new state would be {}", other.as_string())),
         }
@@ -501,7 +501,7 @@ fn note(ctx: &Ctx, mut a: Args) {
     }
     if !untagged {
         let (Some(id), Some(home)) = (pq_id, home) else { die("device isn't authorized yet (naq authorize)") };
-        tags.push(vec!["pq_id".into(), id, home]);
+        tags.push(vec!["Q".into(), id, home]);
     }
     let ev = sign_daily(&carrier, created_at, event_kind, tags, content, pq.as_ref(), RND);
     println!("{}", ev.to_json());
@@ -545,8 +545,8 @@ fn show(ctx: &Ctx, mut a: Args) {
 
 struct NoAnchors;
 impl History for NoAnchors {
-    fn anchored_before(&self, _: &Event, _: u64) -> bool {
-        false
+    fn anchor_time(&self, _: &str, _: &str) -> Option<u64> {
+        None
     }
 }
 
@@ -564,14 +564,15 @@ fn verify(ctx: &Ctx, a: Args) {
         };
         let id = ev.id.get(..16).unwrap_or(&ev.id).to_string();
         let result = if ev.kind == ctx.cfg.kind_key_state {
-            t.offer(&ev).as_string()
+            t.offer(&ev, ctx.now).as_string()
         } else {
-            let r = verify_daily(&ev, ctx.now, &t, &NoAnchors);
+            let r = verify_daily(&ev, ctx.now, None, &t, &NoAnchors);
             format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 r.outcome.as_string(),
                 if r.stale { " stale" } else { "" },
-                if r.tainted { " tainted" } else { "" }
+                if r.tainted { " tainted" } else { "" },
+                if r.conflict { " conflict" } else { "" }
             )
         };
         println!("{id} kind {}: {result}", ev.kind);
@@ -586,7 +587,7 @@ fn resolve(ctx: &Ctx, a: Args) {
     for line in std::io::stdin().lock().lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
         let Ok(ev) = Event::from_json(&line) else { continue };
         if ev.kind == ctx.cfg.kind_key_state {
-            t.offer(&ev);
+            t.offer(&ev, ctx.now);
         } else {
             daily.push(ev);
         }

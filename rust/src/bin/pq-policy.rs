@@ -28,11 +28,11 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::process::exit;
 
-/// A relay can't prove when an event first existed.
+/// No OpenTimestamps oracle; receipt times recorded by the plugin still count (§10.3).
 struct NoAnchors;
 impl History for NoAnchors {
-    fn anchored_before(&self, _: &Event, _: u64) -> bool {
-        false
+    fn anchor_time(&self, _: &str, _: &str) -> Option<u64> {
+        None
     }
 }
 
@@ -49,11 +49,11 @@ enum Verdict {
 }
 
 impl Policy {
-    fn key_state(&mut self, ev: &Event) -> Verdict {
-        let offer = self.tracker.offer(ev);
+    fn key_state(&mut self, ev: &Event, received_at: u64) -> Verdict {
+        let offer = self.tracker.offer(ev, received_at);
         eprintln!("pq-policy: key-state {} from {}: {}", short(&ev.id), short(&ev.pubkey), offer.as_string());
-        if matches!(offer, Offer::Accepted | Offer::Fork) {
-            self.remember(ev);
+        if !matches!(offer, Offer::Rejected(_)) {
+            self.remember(ev, received_at);
         }
         match offer {
             Offer::Accepted | Offer::Duplicate => Verdict::Accept, // R4
@@ -65,9 +65,14 @@ impl Policy {
     }
 
     fn daily(&self, ev: &Event, now: u64) -> Verdict {
-        let r = verify_daily(ev, now, &self.tracker, &NoAnchors);
+        let r = verify_daily(ev, now, Some(now), &self.tracker, &NoAnchors);
         if r.outcome != Outcome::NotPq {
-            let flags = format!("{}{}", if r.stale { " stale" } else { "" }, if r.tainted { " tainted" } else { "" });
+            let flags = format!(
+                "{}{}{}",
+                if r.stale { " stale" } else { "" },
+                if r.tainted { " tainted" } else { "" },
+                if r.conflict { " conflict" } else { "" }
+            );
             eprintln!("pq-policy: event {} kind {}: {}{flags}", short(&ev.id), ev.kind, r.outcome.as_string());
         }
         match r.outcome {
@@ -84,11 +89,12 @@ impl Policy {
         }
     }
 
-    fn remember(&mut self, ev: &Event) {
-        if let Some(f) = &mut self.log
-            && let Err(e) = writeln!(f, "{}", ev.to_json()).and_then(|_| f.flush())
-        {
-            eprintln!("pq-policy: can't write state file: {e}"); // keep serving from memory
+    fn remember(&mut self, ev: &Event, received_at: u64) {
+        if let Some(f) = &mut self.log {
+            let rec = json!({ "received_at": received_at, "event": serde_json::from_str::<Value>(&ev.to_json()).unwrap() });
+            if let Err(e) = writeln!(f, "{rec}").and_then(|_| f.flush()) {
+                eprintln!("pq-policy: can't write state file: {e}"); // keep serving from memory
+            }
         }
     }
 
@@ -101,7 +107,7 @@ impl Policy {
             Err(code) => return Verdict::Reject(format!("invalid: pq {code}")),
         };
         let now = req.get("receivedAt").and_then(Value::as_u64).unwrap_or_else(unix_now);
-        if ev.kind == self.tracker.cfg.kind_key_state { self.key_state(&ev) } else { self.daily(&ev, now) }
+        if ev.kind == self.tracker.cfg.kind_key_state { self.key_state(&ev, now) } else { self.daily(&ev, now) }
     }
 }
 
@@ -158,8 +164,15 @@ fn main() {
         if let Ok(f) = File::open(&path) {
             let mut n = 0;
             for line in BufReader::new(f).lines().map_while(Result::ok) {
-                if let Ok(ev) = Event::from_json(&line) {
-                    policy.tracker.offer(&ev);
+                if let Ok(rec) = serde_json::from_str::<Value>(&line)
+                    && let Some(ev_val) = rec.get("event")
+                    && let Ok(ev) = Event::from_json(&ev_val.to_string())
+                {
+                    let rcpt = rec.get("received_at").and_then(Value::as_u64).unwrap_or_else(unix_now);
+                    policy.tracker.offer(&ev, rcpt);
+                    n += 1;
+                } else if let Ok(ev) = Event::from_json(&line) {
+                    policy.tracker.offer(&ev, unix_now());
                     n += 1;
                 }
             }

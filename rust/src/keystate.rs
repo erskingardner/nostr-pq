@@ -83,7 +83,7 @@ impl KeyState {
         let s = |x: &str| x.to_string();
         let mut tags: Tags = vec![
             vec![s("v"), s(VERSION_TAG)],
-            vec![s("pq_id"), hex::encode(self.pq_id), hex::encode([self.nonce])],
+            vec![s("Q"), hex::encode(self.pq_id), hex::encode([self.nonce])],
             vec![s("root_epoch"), self.root_epoch.to_string()],
             vec![s("seq"), self.seq.to_string()],
         ];
@@ -176,7 +176,7 @@ pub fn verify_key_state(ev: &Event, cfg: &Config) -> Result<Verified, Code> {
 fn check_grammar(tags: &Tags) -> Result<(), Code> {
     const ORDER: &[(&str, usize, usize)] = &[
         ("v", 1, 1),
-        ("pq_id", 1, 1),
+        ("Q", 1, 1),
         ("root_epoch", 1, 1),
         ("seq", 1, 1),
         ("past_root", 0, MAX_ROOT_EPOCH as usize),
@@ -203,7 +203,7 @@ fn check_grammar(tags: &Tags) -> Result<(), Code> {
     }
     let arity_ok = tags.iter().all(|t| match t[0].as_str() {
         "v" | "root_epoch" | "seq" | "next_root" | "home" | "hot_min" | "rootsig" => t.len() == 2,
-        "pq_id" | "root" | "kem" | "past_root" => t.len() == 3,
+        "Q" | "root" | "kem" | "past_root" => t.len() == 3,
         "hot" => t.len() == 4 || t.len() == 5,
         _ => false,
     });

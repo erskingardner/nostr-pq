@@ -1,5 +1,5 @@
-//! Client-side replaceable-event resolution across multiple device keys (wire §14 #3,
-//! XX.md Open Question 3).
+//! Client-side replaceable-event resolution across multiple device keys (wire §10.5,
+//! XX.md "Resolving Keys to Identities").
 //!
 //! Under option (b), different devices of one `pq_id` publish replaceable events (`kind: 0`,
 //! `3`, `10002`, `10050`, addressable `30000..40000`, etc.) under different outer `pubkey`s.
@@ -63,7 +63,7 @@ pub fn resolve_replaceable<'a>(
         let Some(slot) = replaceable_slot(ev, tracker.cfg.kind_key_state) else {
             continue;
         };
-        let r = verify_daily(ev, now, tracker, history);
+        let r = verify_daily(ev, now, None, tracker, history);
         if !matches!(r.outcome, Outcome::Valid | Outcome::ValidHistorical) {
             continue;
         }

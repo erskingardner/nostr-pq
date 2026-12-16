@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 fn load(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vectors").join(name);
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(v["spec_version"], "0.4", "{name}: vectors are for a different spec version");
+    assert_eq!(v["spec_version"], "0.5", "{name}: vectors are for a different spec version");
     v
 }
 fn arr(v: &Value) -> &Vec<Value> {
@@ -182,7 +182,8 @@ fn keystate_sequence() {
     for c in arr(&load("keystate-sequence.json")["cases"]) {
         let mut tr = Tracker::new(config(&c["config"]));
         for step in arr(&c["steps"]) {
-            assert_eq!(tr.offer(&event(&step["event"])).as_string(), st(&step["result"]), "{}", c["name"]);
+            let ev = event(&step["event"]);
+            assert_eq!(tr.offer(&ev, ev.created_at).as_string(), st(&step["result"]), "{}", c["name"]);
             let t = tr.ids.values().next().unwrap();
             let cur = [t.current.state.root_epoch, t.current.state.seq];
             assert_eq!(serde_json::to_value(cur).unwrap(), step["current"]);
@@ -193,8 +194,8 @@ fn keystate_sequence() {
 
 struct Anchors(BTreeMap<String, u64>);
 impl History for Anchors {
-    fn anchored_before(&self, ev: &Event, t: u64) -> bool {
-        self.0.get(&ev.id).is_some_and(|&a| a < t)
+    fn anchor_time(&self, id: &str, _sig: &str) -> Option<u64> {
+        self.0.get(id).copied()
     }
 }
 
@@ -206,17 +207,22 @@ fn daily() {
         assert_eq!(input.build(&Default::default()), event(&v["key_states"][name]), "state {name}");
     }
     for c in arr(&v["cases"]) {
+        let now = c["now"].as_u64().unwrap();
+        let state_rcpt = c.get("key_state_received_at").and_then(Value::as_object);
         let mut tr = Tracker::new(config(&c["config"]));
         for name in arr(&c["key_states"]) {
-            tr.offer(&event(&v["key_states"][st(name)]));
+            let n = st(name);
+            let rcpt = state_rcpt.and_then(|m| m.get(n)).and_then(Value::as_u64).unwrap_or(now);
+            tr.offer(&event(&v["key_states"][n]), rcpt);
         }
         let anchors = Anchors(serde_json::from_value(c["anchors"].clone()).unwrap());
-        let (outcome, stale, tainted) = match c.get("event_json") {
+        let received_at = c.get("received_at").and_then(Value::as_u64);
+        let (outcome, stale, tainted, conflict) = match c.get("event_json") {
             Some(raw) => match Event::from_json(st(raw)) {
-                Err(code) => (format!("invalid:{code}"), false, false),
+                Err(code) => (format!("invalid:{code}"), false, false, false),
                 Ok(ev) => {
-                    let r = verify_daily(&ev, c["now"].as_u64().unwrap(), &tr, &anchors);
-                    (r.outcome.as_string(), r.stale, r.tainted)
+                    let r = verify_daily(&ev, now, received_at, &tr, &anchors);
+                    (r.outcome.as_string(), r.stale, r.tainted, r.conflict)
                 }
             },
             None => {
@@ -225,13 +231,14 @@ fn daily() {
                     let sg: DailySigners = serde_json::from_value(Value::Object(sg.clone())).unwrap();
                     assert_eq!(sg.rebuild(&ev), ev, "{}: rebuild", c["name"]);
                 }
-                let r = verify_daily(&ev, c["now"].as_u64().unwrap(), &tr, &anchors);
-                (r.outcome.as_string(), r.stale, r.tainted)
+                let r = verify_daily(&ev, now, received_at, &tr, &anchors);
+                (r.outcome.as_string(), r.stale, r.tainted, r.conflict)
             }
         };
         assert_eq!(outcome, st(&c["outcome"]), "{}", c["name"]);
         assert_eq!(stale, c["stale"].as_bool().unwrap(), "{}", c["name"]);
         assert_eq!(tainted, c["tainted"].as_bool().unwrap(), "{}", c["name"]);
+        assert_eq!(conflict, c["conflict"].as_bool().unwrap(), "{}", c["name"]);
     }
 }
 

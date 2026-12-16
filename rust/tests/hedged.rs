@@ -5,15 +5,14 @@ use nostr_pq::alg::Alg;
 use nostr_pq::consts::Config;
 use nostr_pq::crypto::{MlDsaKey, Randomness, schnorr_keypair, xonly};
 use nostr_pq::daily::{History, Outcome, sign_daily, verify_daily};
-use nostr_pq::event::Event;
 use nostr_pq::keystate::{HotKey, Status};
 use nostr_pq::testvec::Chain;
 use nostr_pq::tracker::{Offer, Tracker};
 
 struct NoAnchors;
 impl History for NoAnchors {
-    fn anchored_before(&self, _: &Event, _: u64) -> bool {
-        false
+    fn anchor_time(&self, _: &str, _: &str) -> Option<u64> {
+        None
     }
 }
 
@@ -37,11 +36,11 @@ fn hedged_signatures_verify() {
     assert_ne!(first.tags.last(), second.tags.last(), "hedged rootsigs differ");
 
     let mut tr = Tracker::new(cfg);
-    assert_eq!(tr.offer(&first), Offer::Accepted);
-    assert_eq!(tr.offer(&second), Offer::Duplicate);
+    assert_eq!(tr.offer(&first, 1_800_000_000), Offer::Accepted);
+    assert_eq!(tr.offer(&second, 1_800_000_001), Offer::Duplicate);
 
     let carrier = schnorr_keypair(&[4u8; 32]).unwrap();
-    let tags = vec![vec!["pq_id".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))]];
+    let tags = vec![vec!["Q".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))]];
     let ev = sign_daily(&carrier, 1_800_000_100, 1, tags, "hi".into(), Some(&ml), Randomness::Hedged);
-    assert_eq!(verify_daily(&ev, 1_800_000_200, &tr, &NoAnchors).outcome, Outcome::Valid);
+    assert_eq!(verify_daily(&ev, 1_800_000_200, None, &tr, &NoAnchors).outcome, Outcome::Valid);
 }

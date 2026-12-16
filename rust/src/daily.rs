@@ -45,17 +45,29 @@ pub struct DailyResult {
     pub stale: bool,
     /// The identity's current epoch is tainted by a fork (§9.2).
     pub tainted: bool,
+    /// Attribution via rule 2 resolved a key with conflicting claims (§7.6).
+    pub conflict: bool,
 }
 
-/// The history oracle (§10.3): is there an anchor proving `ev` existed before time `t`?
+/// The history oracle (§10.3): earliest Bitcoin block time of a valid OpenTimestamps
+/// attestation of the NIP-03 v2 digest for `(id, sig)`, if any.
 pub trait History {
-    fn anchored_before(&self, ev: &Event, t: u64) -> bool;
+    fn anchor_time(&self, id: &str, sig: &str) -> Option<u64>;
 }
 
 /// Verify a daily event against the identities a [`Tracker`] holds (§10.2).
-pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn History) -> DailyResult {
-    let result = |outcome, pq_id| DailyResult { outcome, pq_id, stale: false, tainted: false };
-    let invalid = |c| result(Outcome::Invalid(c), None);
+///
+/// `received_at` is when this verifier itself first received `ev` by its own clock; if `None`,
+/// it is treated as `now`.
+pub fn verify_daily(
+    ev: &Event,
+    now: u64,
+    received_at: Option<u64>,
+    tracker: &Tracker,
+    history: &dyn History,
+) -> DailyResult {
+    let result = |outcome, pq_id, conflict| DailyResult { outcome, pq_id, stale: false, tainted: false, conflict };
+    let invalid = |c| result(Outcome::Invalid(c), None, false);
 
     // Step 1: NIP-01; key-states are verified by §9 instead.
     if let Err(c) = ev.check_nip01() {
@@ -65,36 +77,28 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
         return invalid(Code::WrongKind);
     }
     // Step 2: tag rules.
-    let tags = parse_tags(ev);
-    let tags = match tags {
+    let tags = match parse_tags(ev) {
         Ok(t) => t,
         Err(c) => return invalid(c),
     };
     // Step 3: attribution.
     let pk = ev.pubkey_bytes();
-    let tracked: &Tracked = match tags.pq_id {
+    let (tracked, conflict): (&Tracked, bool) = match tags.pq_id {
         Some(x) => match tracker.ids.get(&x) {
-            Some(t) => t,
-            None => return result(Outcome::NeedState, Some(x)),
+            Some(t) => (t, false),
+            None => return result(Outcome::NeedState, Some(x), false),
         },
         None => {
-            // Rule 2: the home key, listed as a Schnorr hot key, and seen hosting the current
-            // state (its consent). After the classical sunset, that consent must also be
-            // anchored before the sunset. Smallest pq_id among those qualifying wins (BTreeMap
-            // order).
-            let consent_anchored = |t: &Tracked| match tracker.cfg.sunset.get(&Alg::SchnorrSecp256k1) {
-                Some(&sunset) if now >= sunset => {
-                    t.home_copies.iter().any(|c| c.pubkey_bytes() == pk && history.anchored_before(c, sunset))
-                }
-                _ => true,
+            // Rule 2: E.pubkey is bound to X (§7.6) and listed in X's current state as a
+            // schnorr-secp256k1 hot key (any status).
+            let Some(b) = tracker.binding(&pk, now, history) else {
+                return result(Outcome::NotPq, None, false);
             };
-            let home_hot_key = |t: &&Tracked| {
-                t.home_seen && t.current.state.home == pk && schnorr_entry(t, &pk).is_some() && consent_anchored(t)
-            };
-            match tracker.ids.values().find(home_hot_key) {
-                Some(t) => t,
-                None => return result(Outcome::NotPq, None),
+            let t = &tracker.ids[&b.pq_id];
+            if schnorr_entry(t, &pk).is_none() {
+                return result(Outcome::NotPq, None, b.conflict);
             }
+            (t, b.conflict)
         }
     };
     let flags = |outcome| DailyResult {
@@ -102,6 +106,7 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
         pq_id: Some(tracked.current.state.pq_id),
         stale: is_stale(ev, tracked),
         tainted: tracked.tainted_epoch.is_some(),
+        conflict,
     };
     // Step 4: select and check the key.
     let key = match &tags.pqsig {
@@ -115,7 +120,7 @@ pub fn verify_daily(ev: &Event, now: u64, tracker: &Tracker, history: &dyn Histo
         },
     };
     // Step 5: time.
-    flags(time_check(ev, key, now, tracker, history))
+    flags(time_check(ev, key, now, received_at.unwrap_or(now), tracker, history))
 }
 
 struct PqsigTag {
@@ -134,10 +139,10 @@ fn parse_tags(ev: &Event) -> Result<DailyTags, Code> {
     if named("rootsig").next().is_some() {
         return Err(Code::RootsigInDailyEvent);
     }
-    if named("pq_id").count() > 1 {
+    if named("Q").count() > 1 {
         return Err(Code::MultiplePqIdTags);
     }
-    let pq_id = match named("pq_id").next() {
+    let pq_id = match named("Q").next() {
         None => None,
         Some(t) => {
             let ok = t.len() == 3
@@ -194,7 +199,14 @@ fn check_pqsig<'a>(ev: &Event, t: &'a Tracked, p: &PqsigTag, tracker: &Tracker) 
 }
 
 /// Step 5.
-fn time_check(ev: &Event, k: &HotKey, now: u64, tracker: &Tracker, history: &dyn History) -> Outcome {
+fn time_check(
+    ev: &Event,
+    k: &HotKey,
+    now: u64,
+    received_at: u64,
+    tracker: &Tracker,
+    history: &dyn History,
+) -> Outcome {
     let sunset = &tracker.cfg.sunset;
     let t_end = k.t_end(sunset);
     if t_end.is_some_and(|t| ev.created_at >= t) {
@@ -208,7 +220,8 @@ fn time_check(ev: &Event, k: &HotKey, now: u64, tracker: &Tracker, history: &dyn
     let t_end = t_end.expect("a key that is not live has an end");
     let revoked = matches!(k.status, Status::Revoked { .. });
     let past_sunset = k.alg.is_classical() && sunset.get(&k.alg).is_some_and(|&s| now >= s);
-    if !(revoked || past_sunset) || history.anchored_before(ev, t_end) {
+    let anchored_before = received_at < t_end || history.anchor_time(&ev.id, &ev.sig).is_some_and(|a| a < t_end);
+    if !(revoked || past_sunset) || anchored_before {
         Outcome::ValidHistorical
     } else {
         Outcome::Unverified
@@ -225,7 +238,7 @@ fn is_stale(ev: &Event, t: &Tracked) -> bool {
 }
 
 /// Sign a daily event (§10.1). With `pq`, adds a `pqsig` by that ML-DSA hot key and uses
-/// `carrier` only for the outer signature (§10.4). `tags` should already carry `pq_id` if
+/// `carrier` only for the outer signature (§10.4). `tags` should already carry `Q` if
 /// the event is to be attributed.
 pub fn sign_daily(
     carrier: &secp256k1::Keypair,

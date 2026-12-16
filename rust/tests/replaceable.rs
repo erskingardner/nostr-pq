@@ -1,20 +1,19 @@
-//! Multi-device replaceable-event resolution (wire §14 #3, XX.md Open Question 3).
+//! Multi-device replaceable-event resolution and key resolution (wire §10.5).
 
 use nostr_pq::alg::Alg;
 use nostr_pq::consts::Config;
 use nostr_pq::crypto::{MlDsaKey, Randomness, schnorr_keypair, xonly};
 use nostr_pq::daily::{History, sign_daily};
-use nostr_pq::event::Event;
 use nostr_pq::keystate::{HotKey, Status};
 use nostr_pq::replaceable::{ReplaceableSlot, resolve_replaceable};
 use nostr_pq::testvec::Chain;
-use nostr_pq::tracker::{Offer, Tracker};
+use nostr_pq::tracker::{Offer, Resolution, Tracker};
 use std::collections::HashMap;
 
 struct Anchors(HashMap<String, u64>);
 impl History for Anchors {
-    fn anchored_before(&self, ev: &Event, t: u64) -> bool {
-        self.0.get(&ev.id).is_some_and(|&at| at < t)
+    fn anchor_time(&self, id: &str, _sig: &str) -> Option<u64> {
+        self.0.get(id).copied()
     }
 }
 
@@ -32,7 +31,7 @@ fn multi_device_replaceable_merge_and_revocation_fallback() {
     let laptop_ml = MlDsaKey::from_xi(Alg::MlDsa44, &[14u8; 32]);
     let mallory = schnorr_keypair(&[15u8; 32]).unwrap();
 
-    let pq_tag = || vec![vec!["pq_id".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))]];
+    let pq_tag = || vec![vec!["Q".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))]];
 
     // State seq 0: home, phone (Schnorr), laptop (ML-DSA-44) all active.
     let mut s0 = chain.state(0, 0, xonly(&home));
@@ -44,7 +43,7 @@ fn multi_device_replaceable_merge_and_revocation_fallback() {
     let ks0 = s0.sign(&cfg, T0, &chain.keys[0], &home, DET);
 
     let mut tr = Tracker::new(cfg.clone());
-    assert_eq!(tr.offer(&ks0), Offer::Accepted);
+    assert_eq!(tr.offer(&ks0, T0), Offer::Accepted);
 
     // 1. Untagged legacy kind:0 from home, tagged kind:0 from phone, impostor kind:0, and a kind:1 note.
     let home_p0 = sign_daily(&home, T0 + 10, 0, vec![], r#"{"name":"Alice (home)"}"#.into(), None, DET);
@@ -69,7 +68,7 @@ fn multi_device_replaceable_merge_and_revocation_fallback() {
     s1.seq = 1;
     s1.hot[1].status = Status::Revoked { at: T0 + 50 };
     let ks1 = s1.sign(&cfg, T0 + 100, &chain.keys[0], &home, DET);
-    assert_eq!(tr.offer(&ks1), Offer::Accepted);
+    assert_eq!(tr.offer(&ks1, T0 + 100), Offer::Accepted);
 
     // Without anchors, every unanchored phone event is invalid or unverified -> falls back to home_p0!
     let all = [&home_p0, &phone_p0, &thief_after, &thief_backdated, &impostor_p0];
@@ -99,7 +98,7 @@ fn multi_device_replaceable_merge_and_revocation_fallback() {
     s2.seq = 2;
     s2.hot[2].status = Status::Retired { at: T0 + 180 };
     let ks2 = s2.sign(&cfg, T0 + 190, &chain.keys[0], &home, DET);
-    assert_eq!(tr.offer(&ks2), Offer::Accepted);
+    assert_eq!(tr.offer(&ks2, T0 + 190), Offer::Accepted);
     let res = resolve_replaceable([&home_p0, &laptop_p0], T0 + 200, &tr, &no_anchors);
     assert_eq!(res[&slot0].id, laptop_p0.id);
 }
@@ -119,9 +118,9 @@ fn tie_break_and_addressable_slots() {
     let ks0 = s0.sign(&cfg, T0, &chain.keys[0], &home, DET);
 
     let mut tr = Tracker::new(cfg);
-    assert_eq!(tr.offer(&ks0), Offer::Accepted);
+    assert_eq!(tr.offer(&ks0, T0), Offer::Accepted);
 
-    let pq_tag = vec!["pq_id".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))];
+    let pq_tag = vec!["Q".into(), hex::encode(chain.pq_id), hex::encode(xonly(&home))];
     let no_anchors = Anchors(HashMap::new());
 
     // Same created_at from two devices -> lowest id wins regardless of arrival order.
@@ -155,4 +154,9 @@ fn tie_break_and_addressable_slots() {
     let res = resolve_replaceable([&post1_v1, &post1_v2, &post2], T0 + 100, &tr, &no_anchors);
     assert_eq!(res[&(chain.pq_id, ReplaceableSlot::Addressable(30023, "hello".into()))].id, post1_v2.id);
     assert_eq!(res[&(chain.pq_id, ReplaceableSlot::Addressable(30023, "other".into()))].id, post2.id);
+
+    // Key resolution (§10.5): bound home resolves to pq_id; unbound device key and off-curve pq_id return themselves.
+    assert_eq!(tr.resolve(&xonly(&home), T0 + 100, &no_anchors), Resolution { id: chain.pq_id, bound: true, conflict: false });
+    assert_eq!(tr.resolve(&xonly(&phone), T0 + 100, &no_anchors), Resolution { id: xonly(&phone), bound: false, conflict: false });
+    assert_eq!(tr.resolve(&chain.pq_id, T0 + 100, &no_anchors), Resolution { id: chain.pq_id, bound: false, conflict: false });
 }
