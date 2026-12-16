@@ -19,6 +19,7 @@ pub mod framing;
 pub mod identity;
 pub mod keystate;
 pub mod nip44v3;
+pub mod nip85;
 pub mod replaceable;
 pub mod testvec;
 pub mod tracker;
