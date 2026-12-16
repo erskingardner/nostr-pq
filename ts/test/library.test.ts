@@ -89,3 +89,115 @@ describe('strict event JSON (§9.1 step 1)', () => {
     assert.equal(r.ok ? 'ok' : r.code, 'bad_event_json');
   });
 });
+
+describe('resolve(key) and persistent bindings (§7.6, §10.5)', () => {
+  const T0 = 1_800_000_000;
+  const EXP = T0 + 10_000_000;
+  const SUNSET = T0 + 1_000;
+
+  const idA = deriveIdentity(new Uint8Array(32).fill(21), null, 1);
+  const idB = deriveIdentity(new Uint8Array(32).fill(22), null, 1);
+  const pqIdA = toHex(idA.pqId);
+  const pqIdB = toHex(idB.pqId);
+  const chainA = rootChainAt(idA, 0);
+  const chainB = rootChainAt(idB, 0);
+  const npub = nextHostKey(new Uint8Array(32).fill(21), 0);
+  const npubHex = toHex(npub.pubkey);
+  const newHome = nextHostKey(new Uint8Array(32).fill(21), 1);
+  const newHomeHex = toHex(newHome.pubkey);
+  const stranger = nextHostKey(new Uint8Array(32).fill(23), 0);
+  const strangerHex = toHex(stranger.pubkey);
+  const cfg = { ...defaultConfig(), sunset: { [SCHNORR]: SUNSET } };
+
+  const ksA0 = signKeyState({
+    body: {
+      pqId: chainA.pqId, nonce: chainA.nonce, rootEpoch: chainA.rootEpoch,
+      pastRoots: chainA.pastRoots, root: chainA.root, nextRoot: chainA.nextRoot,
+      seq: 0, home: npub.pubkey, kem: null, hotMin: null,
+      hot: [hotEntry(SCHNORR, npub.pubkey, 'active', EXP)],
+    },
+    createdAt: T0, rootSk: chainA.rootSk, hostSecret: npub.secret, kindKeyState: cfg.kindKeyState, rand: 'deterministic',
+  });
+  const ksA1MovedRevoked = signKeyState({
+    body: {
+      pqId: chainA.pqId, nonce: chainA.nonce, rootEpoch: chainA.rootEpoch,
+      pastRoots: chainA.pastRoots, root: chainA.root, nextRoot: chainA.nextRoot,
+      seq: 1, home: newHome.pubkey, kem: null, hotMin: null,
+      hot: [hotEntry(SCHNORR, npub.pubkey, 'revoked', T0 + 50)],
+    },
+    createdAt: T0 + 100, rootSk: chainA.rootSk, hostSecret: newHome.secret, kindKeyState: cfg.kindKeyState, rand: 'deterministic',
+  });
+  const ksA2Dropped = signKeyState({
+    body: {
+      pqId: chainA.pqId, nonce: chainA.nonce, rootEpoch: chainA.rootEpoch,
+      pastRoots: chainA.pastRoots, root: chainA.root, nextRoot: chainA.nextRoot,
+      seq: 1, home: newHome.pubkey, kem: null, hotMin: null,
+      hot: [],
+    },
+    createdAt: T0 + 100, rootSk: chainA.rootSk, hostSecret: newHome.secret, kindKeyState: cfg.kindKeyState, rand: 'deterministic',
+  });
+  const ksB0HomeOnly = signKeyState({
+    body: {
+      pqId: chainB.pqId, nonce: chainB.nonce, rootEpoch: chainB.rootEpoch,
+      pastRoots: chainB.pastRoots, root: chainB.root, nextRoot: chainB.nextRoot,
+      seq: 0, home: npub.pubkey, kem: null, hotMin: null,
+      hot: [],
+    },
+    createdAt: T0, rootSk: chainB.rootSk, hostSecret: npub.secret, kindKeyState: cfg.kindKeyState, rand: 'deterministic',
+  });
+
+  it('returns off-curve pq_id and unknown keys as unbound without conflict', () => {
+    const v = new Verifier(cfg);
+    assert.equal(v.offerKeyState(ksA0, T0 + 10), 'accepted');
+    assert.deepEqual(v.resolve(pqIdA, T0 + 100), { id: pqIdA, bound: false, conflict: false });
+    assert.deepEqual(v.resolve(strangerHex, T0 + 100), { id: strangerHex, bound: false, conflict: false });
+    assert.deepEqual(v.resolve(npubHex, T0 + 100), { id: pqIdA, bound: true, conflict: false });
+  });
+
+  it('binding survives moving home while old key stays in hot, and releases when dropped', () => {
+    const v1 = new Verifier(cfg);
+    assert.equal(v1.offerKeyState(ksA0, T0 + 10), 'accepted');
+    assert.equal(v1.offerKeyState(ksA1MovedRevoked, T0 + 110), 'accepted');
+    assert.deepEqual(v1.resolve(npubHex, T0 + 200), { id: pqIdA, bound: true, conflict: false });
+    assert.deepEqual(v1.resolve(newHomeHex, T0 + 200), { id: pqIdA, bound: true, conflict: false });
+
+    const v2 = new Verifier(cfg);
+    assert.equal(v2.offerKeyState(ksA0, T0 + 10), 'accepted');
+    assert.equal(v2.offerKeyState(ksA2Dropped, T0 + 110), 'accepted');
+    assert.deepEqual(v2.resolve(npubHex, T0 + 200), { id: npubHex, bound: false, conflict: false });
+    assert.deepEqual(v2.resolve(newHomeHex, T0 + 200), { id: pqIdA, bound: true, conflict: false });
+  });
+
+  it('requires a pre-sunset anchor or receipt after sunset, and keeps earliest firstReceivedAt', () => {
+    const v = new Verifier(cfg);
+    assert.equal(v.offerKeyState(ksA0, SUNSET + 10), 'accepted');
+    // Post-sunset without anchor or pre-sunset receipt: unbound.
+    assert.deepEqual(v.resolve(npubHex, SUNSET + 20), { id: npubHex, bound: false, conflict: false });
+    // With OTS anchor before sunset: bound.
+    assert.deepEqual(
+      v.resolve(npubHex, SUNSET + 20, (e) => (e.id === ksA0.id ? SUNSET - 1 : undefined)),
+      { id: pqIdA, bound: true, conflict: false },
+    );
+    // Re-offering the same event with an earlier receipt time lowers firstReceivedAt; later does not raise it.
+    assert.equal(v.offerKeyState(ksA0, SUNSET - 5), 'duplicate');
+    assert.equal(v.offerKeyState(ksA0, SUNSET + 50), 'duplicate');
+    assert.deepEqual(v.resolve(npubHex, SUNSET + 20), { id: pqIdA, bound: true, conflict: false });
+  });
+
+  it('resolves conflicts by earliest claim_time and exposes conflict even when winner omits hot entry', () => {
+    const v = new Verifier(cfg);
+    assert.equal(v.offerKeyState(ksA0, T0 + 200), 'accepted');
+    assert.equal(v.offerKeyState(ksB0HomeOnly, T0 + 100), 'accepted');
+    // B has earlier receipt time -> B wins with conflict: true.
+    assert.deepEqual(v.resolve(npubHex, T0 + 300), { id: pqIdB, bound: true, conflict: true });
+    // If A has an even earlier OTS anchor -> A wins with conflict: true.
+    assert.deepEqual(
+      v.resolve(npubHex, T0 + 300, (e) => (e.id === ksA0.id ? T0 + 50 : undefined)),
+      { id: pqIdA, bound: true, conflict: true },
+    );
+    // Untagged daily event from npub when B (home-only, not hot) wins: not_pq, but conflict is still true (§10.2).
+    const ev = signDaily({ carrierSecret: npub.secret, createdAt: T0 + 250, kind: 1, tags: [], content: 'hi', rand: 'deterministic' });
+    const dr = v.verifyDaily(ev, T0 + 300);
+    assert.deepEqual(dr, { outcome: 'not_pq', pqId: null, stale: false, tainted: false, conflict: true });
+  });
+});

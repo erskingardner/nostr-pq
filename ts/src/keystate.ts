@@ -53,7 +53,7 @@ export function hotEntry(alg: string, pk: Uint8Array, status: HotStatus, time: n
 export function keyStateTags(b: KeyStateBody): string[][] {
   const tags: string[][] = [
     ['v', VERSION_TAG],
-    ['pq_id', toHex(b.pqId), toHex(Uint8Array.of(b.nonce))],
+    ['Q', toHex(b.pqId), toHex(Uint8Array.of(b.nonce))],
     ['root_epoch', String(b.rootEpoch)],
     ['seq', String(b.seq)],
     ...b.pastRoots.map((r) => ['past_root', r.alg, toB64(r.pk)]),
@@ -128,7 +128,7 @@ const reject = (code: KeyStateCode): never => { throw new Reject(code); };
 
 const ELEMENTS: Record<string, number[]> = {
   v: [2], root_epoch: [2], seq: [2], next_root: [2], home: [2], hot_min: [2], rootsig: [2],
-  pq_id: [3], root: [3], kem: [3], past_root: [3], hot: [4, 5],
+  Q: [3], root: [3], kem: [3], past_root: [3], hot: [4, 5],
 };
 
 /** §9.1 step 3.1: tag names in the order and cardinalities of §7.2, and element counts. */
@@ -137,7 +137,7 @@ function checkStructure(tags: string[][]): void {
   let i = 0;
   const one = (n: string) => { if (names[i] === n) i++; else reject('bad_tag_structure'); };
   const many = (n: string, max: number) => { let k = 0; while (names[i] === n) { i++; k++; } if (k > max) reject('bad_tag_structure'); };
-  one('v'); one('pq_id'); one('root_epoch'); one('seq');
+  one('v'); one('Q'); one('root_epoch'); one('seq');
   many('past_root', MAX_ROOT_EPOCH); // that the count equals root_epoch is checked in step 3.2
   one('root'); one('next_root'); one('home');
   many('kem', 1); many('hot_min', 1); many('hot', MAX_HOT_KEYS);
@@ -177,7 +177,7 @@ function validate(input: unknown, config: Config): KeyState {
   for (const t of event.tags) {
     switch (t[0]) {
       case 'v': if (t[1] !== VERSION_TAG) reject('bad_version'); break;
-      case 'pq_id':
+      case 'Q':
         body.pqId = need(parseHex(t[1], 32), 'bad_encoding');
         body.nonce = need(parseHex(t[2], 1), 'bad_encoding')[0];
         break;

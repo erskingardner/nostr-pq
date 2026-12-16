@@ -1,7 +1,7 @@
 // vectors/daily.json (§9.3, §10)
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromHex, hotKeyFromSecret, signDaily, Verifier, type Event } from '../src/index.ts';
+import { fromHex, hotKeyFromSecret, signDaily, Verifier, type AnchorTarget } from '../src/index.ts';
 import { buildKeyState, caseEvent, loadVectors, nip01, toConfig } from './helpers.ts';
 
 const v = loadVectors('daily.json');
@@ -14,10 +14,16 @@ describe('daily.json', () => {
   for (const c of v.cases) {
     it(`${c.name} → ${c.outcome}`, () => {
       const verifier = new Verifier(toConfig(c.config));
-      for (const k of c.key_states) verifier.offerKeyState(v.key_states[k]);
-      const anchored = (e: Event, t: number) => c.anchors[e.id] !== undefined && c.anchors[e.id] < t;
-      const r = verifier.verifyDaily(caseEvent(c), c.now, anchored);
-      assert.deepEqual({ outcome: r.outcome, stale: r.stale, tainted: r.tainted }, { outcome: c.outcome, stale: c.stale, tainted: c.tainted });
+      for (const k of c.key_states) {
+        const rx = c.key_state_received_at?.[k] ?? c.now;
+        verifier.offerKeyState(v.key_states[k], rx);
+      }
+      const anchorTime = (e: AnchorTarget) => c.anchors[e.id];
+      const r = verifier.verifyDaily(caseEvent(c), c.now, anchorTime, c.received_at ?? undefined);
+      assert.deepEqual(
+        { outcome: r.outcome, stale: r.stale, tainted: r.tainted, conflict: r.conflict },
+        { outcome: c.outcome, stale: c.stale, tainted: c.tainted, conflict: c.conflict },
+      );
       if (c.signers) {
         const e = c.event;
         const rebuilt = signDaily({

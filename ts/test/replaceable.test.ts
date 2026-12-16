@@ -1,4 +1,4 @@
-// Multi-device replaceable-event resolution (wire §14 #3, XX.md Open Question 3).
+// Multi-device replaceable-event resolution (wire §10.5, XX.md Open Question 3).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -66,7 +66,7 @@ describe('multi-device replaceable-event resolution', () => {
     assert.equal(resolveReplaceable(v, all, T0 + 200).get(slot0)?.id, homeP0.id);
 
     // With an anchor on phoneP0 before revoked_at, phoneP0 stays valid_historical and wins over homeP0.
-    const anchored = resolveReplaceable(v, all, T0 + 200, (ev, t) => ev.id === phoneP0.id && T0 + 45 < t);
+    const anchored = resolveReplaceable(v, all, T0 + 200, (ev) => (ev.id === phoneP0.id ? T0 + 45 : undefined));
     assert.equal(anchored.get(slot0)?.id, phoneP0.id);
 
     // Laptop publishes a PQ-signed kind:0 -> wins over everything.

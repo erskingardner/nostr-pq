@@ -1,6 +1,6 @@
 # nostr-pq (TypeScript)
 
-An independent second implementation of `spec/wire-draft.md` **v0.4**. It was written from the
+An independent second implementation of `spec/wire-draft.md` **v0.5**. It was written from the
 spec text only. I did not read the Rust reference, and I used the vectors only to check my work.
 Where the spec was unclear, the choices are logged in `spec/DECISIONS.md` §2 (M3 entries).
 
@@ -29,7 +29,7 @@ A full run takes about 10 s; most of that is the SLH-DSA signing that rebuilds t
 | `src/identity.ts` | §5 | standby chain, `computePqId`, `deriveIdentity`, `checkIdentity` |
 | `src/transcript.ts` | §8.1 | digest `D` and message `M` for `rootsig` / `pqsig` |
 | `src/keystate.ts` | §7, §9.1 | `keyStateTags`, `signKeyState`, `validateKeyState` (the recommended check order, D-037) |
-| `src/verifier.ts` | §9.2 | `Verifier`: current state, fork/taint, revocations, home-based attribution; `offerKeyState`, `verifyDaily` |
+| `src/verifier.ts` | §9.2, §10.5 | `Verifier`: current state, fork/taint, revocations, home copies & bindings; `offerKeyState`, `resolve`, `verifyDaily` |
 | `src/daily.ts` | §9.3, §10 | `ks`, attribution, `verifyDaily` (pqsig, carrier keys, time rules, oracle), `signDaily` |
 | `test/*.test.ts` | | one checker per vector file, plus `coverage.test.ts` (fails if a vector file or field is not checked) and `library.test.ts` |
 
@@ -64,7 +64,12 @@ Every signing function takes `rand: Rand`:
   whose signatures this verifier checks. The default is all four; `new Verifier` throws if
   `schnorr-secp256k1` or `ml-dsa-44` is missing. `hotAlgs` only affects daily `pqsig` checks
   (`unsupported`), never key-state validity.
-- **Home copies** (§9.2, v0.4): each identity record keeps every valid copy published under its
-  own home key, for the post-sunset rule-2 anchor check.
-- **History oracle.** `verifyDaily(event, now, anchoredBefore)` takes
-  `anchoredBefore(event, t) => boolean`. The vector checker builds it from `anchors`.
+- **Home copies & bindings** (§7.6, §9.2, §10.5): each identity record keeps every §9.1-valid
+  copy published under its own home key `(home, id, sig, firstReceivedAt)` before S2–S5, for
+  persistent key bindings, earliest-claim conflict resolution, `resolve(key, now, anchorTime)`,
+  and the post-sunset anchor check.
+- **History oracle** (§10.3): `verifyDaily(event, now, anchorTime, receivedAt?)` and
+  `resolve(key, now, anchorTime)` take `anchorTime(event) => number | undefined` (earliest OTS
+  Bitcoin block time, or `undefined`). `anchoredBefore(event, t, anchorTime, receivedAt)` accepts
+  either an OTS anchor `< t` or a verifier receipt `< t`. The vector checker builds `anchorTime`
+  from `anchors`.

@@ -1,4 +1,4 @@
-// Client-side replaceable-event resolution across multiple device keys (wire §14 #3,
+// Client-side replaceable-event resolution across multiple device keys (wire §10.5,
 // XX.md Open Question 3).
 //
 // Upgraded clients merge replaceable events (`kind: 0`, `3`, `10000..20000` excluding
@@ -6,7 +6,7 @@
 // 1. Keep only events attributed to a `pq_id` with outcome `valid` or `valid_historical`.
 // 2. Pick the highest `created_at`; on a tie, pick the lowest `id` lexicographically (NIP-01).
 import type { Event } from './event.ts';
-import { verifyDaily, type AnchoredBefore, type StateView } from './daily.ts';
+import { verifyDaily, type AnchorTime, type StateView } from './daily.ts';
 
 export type ReplaceableSlot =
   | { type: 'regular'; kind: number }
@@ -43,13 +43,13 @@ export function resolveReplaceable(
   view: StateView,
   events: Iterable<Event>,
   now: number,
-  anchoredBefore: AnchoredBefore = () => false,
+  anchorTime: AnchorTime = () => undefined,
 ): Map<string, Event> {
   const winners = new Map<string, Event>();
   for (const ev of events) {
     const slot = replaceableSlot(ev, view.config.kindKeyState);
     if (!slot) continue;
-    const r = verifyDaily(view, ev, now, anchoredBefore);
+    const r = verifyDaily(view, ev, now, anchorTime);
     if ((r.outcome !== 'valid' && r.outcome !== 'valid_historical') || r.pqId === null) continue;
     const key = slotKey(r.pqId, slot);
     const cur = winners.get(key);
