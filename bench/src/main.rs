@@ -125,7 +125,7 @@ fn sizes() {
     // Daily events: a short note, tagged, and with a pqsig.
     let carrier = keypair("carrier", 0);
     let pq_tag = vec![
-        "pq_id".into(),
+        "Q".into(),
         hex::encode(chain.pq_id),
         hex::encode(xonly(&keypair("home", 0))),
     ];
@@ -137,12 +137,12 @@ fn sizes() {
     println!("| --- | ---: |");
     println!("| plain NIP-01 | {} |", len(&note(vec![], None)));
     println!(
-        "| with `pq_id` tag | {} |",
+        "| with `Q` tag | {} |",
         len(&note(vec![pq_tag.clone()], None))
     );
     for alg in [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87] {
         println!(
-            "| with `pq_id` + `pqsig` ({}) | {} |",
+            "| with `Q` + `pqsig` ({}) | {} |",
             alg.id(),
             len(&note(vec![pq_tag.clone()], Some(&ml_key(alg, 0))))
         );
@@ -175,8 +175,8 @@ fn fmt(d: Duration) -> String {
 
 struct Anchors;
 impl History for Anchors {
-    fn anchored_before(&self, _: &Event, _: u64) -> bool {
-        false
+    fn anchor_time(&self, _: &str, _: &str) -> Option<u64> {
+        None
     }
 }
 
@@ -264,9 +264,9 @@ fn timings() {
 
     // Daily events against a tracker holding the 30-ML-DSA state (published under its home).
     let mut t = Tracker::new(cfg.clone());
-    t.offer(&m30);
+    t.offer(&m30, T0);
     let tag = vec![
-        "pq_id".into(),
+        "Q".into(),
         hex::encode(chain.pq_id),
         hex::encode(xonly(&keypair("home", 0))),
     ];
@@ -274,11 +274,11 @@ fn timings() {
     let plain = sign_daily(&kp, T0 + 60, 1, vec![], "gm".into(), None, DET);
     row(
         "daily verify (§10.2), pqsig over a carrier",
-        median(100, fast, || verify_daily(&pq_note, T0 + 120, &t, &Anchors)),
+        median(100, fast, || verify_daily(&pq_note, T0 + 120, None, &t, &Anchors)),
     );
     row(
         "daily verify, untagged legacy note (`not_pq`)",
-        median(100, fast, || verify_daily(&plain, T0 + 120, &t, &Anchors)),
+        median(100, fast, || verify_daily(&plain, T0 + 120, None, &t, &Anchors)),
     );
 }
 
@@ -315,7 +315,7 @@ fn gen_authors(n: u64, states_path: &str, notes_path: &str) {
                                 Randomness::Hedged,
                             );
                             let tag = vec![
-                                "pq_id".into(),
+                                "Q".into(),
                                 hex::encode(chain.pq_id),
                                 hex::encode(xonly(&home)),
                             ];
@@ -369,7 +369,7 @@ fn verify(states_path: &str, notes_path: &str) {
     let t = Instant::now();
     let mut tracker = Tracker::new(cfg.clone());
     for e in &states {
-        assert_eq!(tracker.offer(e).as_string(), "accepted");
+        assert_eq!(tracker.offer(e, T0).as_string(), "accepted");
     }
     let one = t.elapsed();
 
@@ -388,7 +388,7 @@ fn verify(states_path: &str, notes_path: &str) {
     let t = Instant::now();
     for n in &notes {
         assert_eq!(
-            verify_daily(n, T0 + 120, &tracker, &Anchors)
+            verify_daily(n, T0 + 120, None, &tracker, &Anchors)
                 .outcome
                 .as_string(),
             "valid"

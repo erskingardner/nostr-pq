@@ -154,7 +154,7 @@ pub extern "C" fn schnorr_verify() -> i32 {
 pub extern "C" fn set_state() -> i32 {
     let ev = input_event();
     with(|f| {
-        let ok = ev.as_ref().is_some_and(|e| f.tracker.offer(e).as_string() == "accepted");
+        let ok = ev.as_ref().is_some_and(|e| f.tracker.offer(e, e.created_at).as_string() == "accepted");
         f.state = ev;
         ok as i32
     })
@@ -176,8 +176,8 @@ pub extern "C" fn keystate_verify() -> i32 {
 
 struct NoAnchors;
 impl History for NoAnchors {
-    fn anchored_before(&self, _: &Event, _: u64) -> bool {
-        false
+    fn anchor_time(&self, _: &str, _: &str) -> Option<u64> {
+        None
     }
 }
 
@@ -186,7 +186,7 @@ impl History for NoAnchors {
 pub extern "C" fn daily_verify(now: f64) -> i32 {
     with(|f| {
         let note = f.note.as_ref().expect("set_note first");
-        let o = verify_daily(note, now as u64, &f.tracker, &NoAnchors).outcome.as_string();
+        let o = verify_daily(note, now as u64, None, &f.tracker, &NoAnchors).outcome.as_string();
         (o == "valid" || o == "valid_historical") as i32
     })
 }

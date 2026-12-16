@@ -1,7 +1,8 @@
 # Measurements (M5)
 
-Wire spec v0.4, measured 2026-12-10; the ML-DSA-65 and ML-DSA-87 rows on 2026-12-11. v0.4 changed
-no bytes of the events measured here, only added the optional algorithms. How to reproduce each table is in [README.md](README.md).
+Wire spec v0.5 (sizes re-measured 2026-12-16; timings measured 2026-12-10 and 2026-12-11 — v0.5
+renamed `pq_id` to `Q`, shrinking every key-state and tagged daily event by 4 bytes without
+changing cryptographic work). How to reproduce each table is in [README.md](README.md).
 
 **Machine:** Apple M4 Max (14 cores), macOS 27.2.1. Rust reference with crates pinned as in
 `rust/Cargo.toml`, release build. Node 24.22.1. Headless Chrome 158. Phone: iPhone 16e, Safari 27 (see
@@ -22,7 +23,7 @@ no bytes of the events measured here, only added the optional algorithms. How to
 - **Cold start for 1,000 authors is bandwidth-bound:** 42 MB to fetch, then 0.3 s (Rust) or
   3.5 s (JS) to verify on one core. SLH-DSA signatures are random bytes, so WebSocket
   compression can't shrink them.
-- A daily note grows from 344 to 487 bytes with a `pq_id` tag, and to 3.7 KB with an ML-DSA-44
+- A daily note grows from 344 to 483 bytes with a `Q` tag, and to 3.7 KB with an ML-DSA-44
   `pqsig` (4.9 KB with ML-DSA-65, 6.7 KB with ML-DSA-87). Verifying a `pqsig` note costs 71 µs
   natively. ML-DSA-65 and -87 sign in 0.23–0.25 ms and verify in 63–101 µs.
 - **Default relay limits:** strfry's 64 KiB rejects any state with more than 13 ML-DSA-44 hot keys.
@@ -36,25 +37,25 @@ key as the outer signer, deterministic signing (hedged signing gives the same le
 
 | Key-state | Hot keys | Epoch | KEM | Bytes |
 | --- | --- | --- | --- | ---: |
-| minimal | none | 0 | no | 40,494 |
-| Schnorr devices | 1 × schnorr-secp256k1 | 0 | yes | 42,235 |
-| Schnorr devices | 3 × schnorr-secp256k1 | 0 | yes | 42,429 |
-| Schnorr devices | 30 × schnorr-secp256k1 | 0 | yes | 45,048 |
-| ML-DSA-44 devices | 1 × ml-dsa-44 | 0 | yes | 43,922 |
-| ML-DSA-44 devices | 3 × ml-dsa-44 | 0 | yes | 47,490 |
-| ML-DSA-44 devices | 30 × ml-dsa-44 | 0 | yes | 95,658 |
-| ML-DSA-65 devices | 1 × ml-dsa-65 | 0 | yes | 44,774 |
-| ML-DSA-65 devices | 3 × ml-dsa-65 | 0 | yes | 50,046 |
-| ML-DSA-65 devices | 30 × ml-dsa-65 | 0 | yes | 121,218 |
-| ML-DSA-87 devices | 1 × ml-dsa-87 | 0 | yes | 45,626 |
-| ML-DSA-87 devices | 3 × ml-dsa-87 | 0 | yes | 52,602 |
-| ML-DSA-87 devices | 30 × ml-dsa-87 | 0 | yes | 146,778 |
-| after rotations | 1 × schnorr-secp256k1 | 1 | yes | 42,360 |
-| after rotations | 1 × schnorr-secp256k1 | 10 | yes | 43,486 |
-| after rotations | 1 × schnorr-secp256k1 | 16 | yes | 44,236 |
-| largest allowed | 512 × ml-dsa-44 | 16 | yes | 957,547 |
-| largest allowed | 512 × ml-dsa-65 | 16 | yes | 1,393,771 |
-| largest allowed | 512 × ml-dsa-87 | 16 | yes | 1,829,995 |
+| minimal | none | 0 | no | 40,490 |
+| Schnorr devices | 1 × schnorr-secp256k1 | 0 | yes | 42,231 |
+| Schnorr devices | 3 × schnorr-secp256k1 | 0 | yes | 42,425 |
+| Schnorr devices | 30 × schnorr-secp256k1 | 0 | yes | 45,044 |
+| ML-DSA-44 devices | 1 × ml-dsa-44 | 0 | yes | 43,918 |
+| ML-DSA-44 devices | 3 × ml-dsa-44 | 0 | yes | 47,486 |
+| ML-DSA-44 devices | 30 × ml-dsa-44 | 0 | yes | 95,654 |
+| ML-DSA-65 devices | 1 × ml-dsa-65 | 0 | yes | 44,770 |
+| ML-DSA-65 devices | 3 × ml-dsa-65 | 0 | yes | 50,042 |
+| ML-DSA-65 devices | 30 × ml-dsa-65 | 0 | yes | 121,214 |
+| ML-DSA-87 devices | 1 × ml-dsa-87 | 0 | yes | 45,622 |
+| ML-DSA-87 devices | 3 × ml-dsa-87 | 0 | yes | 52,598 |
+| ML-DSA-87 devices | 30 × ml-dsa-87 | 0 | yes | 146,774 |
+| after rotations | 1 × schnorr-secp256k1 | 1 | yes | 42,356 |
+| after rotations | 1 × schnorr-secp256k1 | 10 | yes | 43,482 |
+| after rotations | 1 × schnorr-secp256k1 | 16 | yes | 44,232 |
+| largest allowed | 512 × ml-dsa-44 | 16 | yes | 957,543 |
+| largest allowed | 512 × ml-dsa-65 | 16 | yes | 1,393,767 |
+| largest allowed | 512 × ml-dsa-87 | 16 | yes | 1,829,991 |
 
 "Largest allowed" is `MAX_HOT_KEYS` (512) entries at the highest epoch the default chain reaches.
 The protocol puts no size cap on a key-state (wire spec §7.2), so the ML-DSA-65 and -87 states are
@@ -67,10 +68,10 @@ Per tag, including its separating comma: `rootsig` 39,739 bytes (base64 of 29,79
 | Daily event (kind 1, content "gm") | Bytes |
 | --- | ---: |
 | plain NIP-01 | 344 |
-| with `pq_id` tag | 487 |
-| with `pq_id` + `pqsig` (ML-DSA-44) | 3,747 |
-| with `pq_id` + `pqsig` (ML-DSA-65) | 4,931 |
-| with `pq_id` + `pqsig` (ML-DSA-87) | 6,691 |
+| with `Q` tag | 483 |
+| with `Q` + `pqsig` (ML-DSA-44) | 3,743 |
+| with `Q` + `pqsig` (ML-DSA-65) | 4,927 |
+| with `Q` + `pqsig` (ML-DSA-87) | 6,687 |
 
 ## Native timings (Rust reference)
 
@@ -181,7 +182,7 @@ call the crates directly with a context string, outside the protocol.
 | --- | ---: | ---: |
 | public key | 64 B | 32 B |
 | signature (base64) | 29,792 B (39,724) | 7,856 B (10,476) |
-| base key-state: 1 Schnorr hot key + KEM (computed) | 42,235 B | 12,943 B |
+| base key-state: 1 Schnorr hot key + KEM (computed) | 42,231 B | 12,939 B |
 | a rotation (`past_root`) (computed) | 125 B | 81 B |
 | ML-DSA-44 hot keys that fit a default strfry (64 KiB) | 13 | 29 |
 | 1,000 authors' key-states on cold start | 42 MB | 13 MB |
@@ -249,7 +250,7 @@ Sources:
 - None of the four advertises a size limit in NIP-11 by default.
 
 So at default settings, a state with one Schnorr key plus `k` ML-DSA-44 keys
-(42,235 + 1,784·k bytes) fits strfry for `k ≤ 13`, nostr-rs-relay for `k ≤ 123` and khatru for
+(42,231 + 1,784·k bytes) fits strfry for `k ≤ 13`, nostr-rs-relay for `k ≤ 123` and khatru for
 `k ≤ 263`. Moving the ecosystem to PQ-only devices (`hot_min`) therefore needs strfry operators to
 raise `maxEventSize`, which is what R10 asks of relays that claim support. The 1 MiB floor covers
 every ML-DSA-44 state; an identity with hundreds of ML-DSA-65 or -87 devices needs relays that

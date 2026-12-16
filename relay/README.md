@@ -28,14 +28,19 @@ four; `schnorr-secp256k1` and `ml-dsa-44` are always included, so `--hot-algs ml
 | `unsupported` (a `pqsig` by an algorithm outside `--hot-algs`) | accept, or reject with `--reject-unsupported` (R8) | `blocked: pq signature algorithm not supported by this relay` |
 | `not_pq` | accept (R9) | |
 
-- **Clock:** `now` is the request's `receivedAt`, the relay's clock.
-- **No anchors:** the relay has no history oracle (§10.3), so an event by a revoked key, or by a
-  classical key past sunset, is always `unverified` and rejected. After the sunset it also
-  can't confirm a home binding (§10.1 rule 2), so untagged events from home keys are `not_pq`
-  and accepted.
-- **State across restarts:** without `--state`, a restart forgets every identity. With it, the
-  plugin appends each key-state that changed its view (accepted ones, and forks, which taint an
-  epoch) and replays the file on start.
+- **Clock and receipt times:** `now` is the request's `receivedAt`, the relay's clock. For every
+  valid key-state, the plugin records `receivedAt` as its receipt time in the tracker and in
+  `--state` (`{"received_at": <u64>, "event": <event>}`), so earliest-claim conflict resolution
+  and post-sunset bindings (§7.6, §10.3) work across restarts without an OpenTimestamps oracle.
+  For daily events, a write-policy plugin cannot cleanly record historical receipt times across
+  restarts without duplicating the relay's entire event-id index (and relays deduplicate already-
+  stored events before calling the plugin), so daily events use only the current request's
+  `receivedAt`. As a result, a revoked key's newly submitted event without an OTS anchor is
+  `unverified` and rejected (R6), while events the relay already accepted before revocation stay
+  stored.
+- **State across restarts:** without `--state`, a restart forgets every identity and its
+  home-copy receipt times. With it, the plugin appends each §9.1-valid key-state together with
+  its `received_at` and replays the file on start.
 - **Logs:** one line per key-state and per attributed event, on stderr, which both relays put
   in their own logs.
 
@@ -83,6 +88,17 @@ RELAY=ws://127.0.0.1:7779 demo/run.sh
 ```
 
 The policy state lives in `/app/state` in the container. Mount a volume there to keep it.
+
+**`#Q` tag indexing and `requireAuthorOrTag`.** Both strfry (`4cd3cf6`) and wok (`43129c3`)
+index the single-letter `Q` tag by default, so `{"#Q": [pq_id]}` and
+`{"kinds": [10203], "#Q": [pq_id]}` return the identity's events and key-states across all
+devices and hosting keys (confirmed in `demo/run.sh`). However, strfry's optional
+`relay.filterValidation.requireAuthorOrTag` (off by default and in `strfry.conf`) hard-codes
+`authors`, `#p` and `#e` only: when `filterValidation.enabled = true` and
+`requireAuthorOrTag = true`, strfry rejects both `{"#Q": [pq_id]}` and
+`{"kinds": [10203], "#Q": [pq_id]}` with `CLOSED: ERROR: bad req: filter validation failed:
+filter must have exactly one author, p tag, or e tag`. Operators enabling `filterValidation`
+for nostr-pq must leave `requireAuthorOrTag = false`.
 
 **Local relays only.** Kind 10203 collides with a different format (PR #2434) on the live
 network. Bind to `127.0.0.1`, and pass `--kind` to both `naq` and `pq-policy` to try another

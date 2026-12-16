@@ -66,6 +66,15 @@ check_resolved() {
   case "$got" in *"$expect"*) mark=pass ;; *) mark=FAIL; fails=$((fails + 1)) ;; esac
   printf '%-4s  %-52s %s\n' "$mark" "$step" "$got"
 }
+check_req() {
+  step=$1; expect_id=$2; shift 2
+  ids=$(nak req "$@" "$RELAY" 2>/dev/null | python3 -c 'import json,sys; print("\n".join(json.loads(l)["id"] for l in sys.stdin if l.strip()))')
+  case "$ids" in
+    *"$expect_id"*) mark=pass; got="found ${expect_id%"${expect_id#????????????????}"}…" ;;
+    *) mark=FAIL; fails=$((fails + 1)); got="missing ${expect_id%"${expect_id#????????????????}"}…" ;;
+  esac
+  printf '%-4s  %-52s %s\n' "$mark" "$step" "$got"
+}
 
 cd "$work"
 echo
@@ -127,6 +136,20 @@ publish "key-state epoch 1 under a new home" ks4.json ok
 publish "old epoch-0 state replayed" ks2.json "downgrade"
 naq note --device laptop.json --key ml-dsa --content "still me after rotation" >n4.json
 publish "laptop note after rotation" n4.json ok
+
+echo
+echo "== the thief steals Alice's original npub, tries untagged posts & own identity, and overwrites the old home slot"
+sleep 1
+nak event -c "thief untagged post with revoked npub" --sec "$(cat alice.sec)" </dev/null >thief-untagged.json
+publish "thief untagged post with revoked old npub" thief-untagged.json "after_key_end"
+naq genesis --signer thief-signer.json --backup thief-backup.json --home-secret "$(cat alice.sec)" --chain-len 1 >thief-ks0.json
+publish "thief overwrites old home slot with own identity" thief-ks0.json ok
+nak event -c "thief untagged post after own claim" --sec "$(cat alice.sec)" </dev/null >thief-untagged-2.json
+publish "thief's own identity can't claim stolen npub" thief-untagged-2.json "after_key_end"
+alice_pq_id=$(field backup.json "['pq_id']")
+check_req "#Q finds Alice's epoch-1 key-state after slot overwrite" "$(field ks4.json "['id']")" -k "$KIND" -t "Q=$alice_pq_id"
+check_req "#Q finds Alice's tagged phone note" "$(field n1.json "['id']")" -t "Q=$alice_pq_id"
+check_req "#Q finds Alice's PQ laptop note" "$(field n4.json "['id']")" -t "Q=$alice_pq_id"
 
 echo
 echo "== X-Wing encryption (NIP-44 v3)"

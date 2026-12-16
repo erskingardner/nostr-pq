@@ -9,7 +9,8 @@ answer three questions:
 
 1. **Can it be implemented as written?** Where the NIP left a choice open, the choice made here
    is recorded in [`spec/DECISIONS.md`](spec/DECISIONS.md).
-2. **Does it work?** Two implementations, Rust and TypeScript, agree on 317 shared test vectors.
+2. **Does it work?** Two implementations, Rust and TypeScript, agree on 363 shared test vectors
+   (334 protocol vectors plus 29 NIP-44 v3 vectors).
    The TypeScript one was written from the spec text alone, without reading the Rust. A CLI
    signer and a relay plugin run an identity's whole life (genesis, devices, revocation,
    rotation, theft) against real relays.
@@ -18,7 +19,7 @@ answer three questions:
 
 > [!WARNING]
 > This is a test bed, not a library to depend on. The wire format is provisional
-> ([`spec/wire-draft.md`](spec/wire-draft.md), v0.4) and will change with the NIP. Use generated
+> ([`spec/wire-draft.md`](spec/wire-draft.md), v0.5) and will change with the NIP. Use generated
 > test keys only, and test against local relays only: `kind: 10203` is already used on the
 > live network by a different format (PR #2434). The kind is one configurable constant
 > everywhere.
@@ -60,7 +61,7 @@ full length in brackets.
   "content": "",
   "tags": [
     ["v", "nostr-pq/v1"],
-    ["pq_id", "57ff346d…", "00"],          // the identity, and the nonce that keeps it off-curve
+    ["Q", "57ff346d…", "00"],              // the identity (indexed by relays), and the off-curve nonce
     ["root_epoch", "0"],                   // how many times the root has rotated
     ["seq", "1"],                          // state number within this root
     ["root", "slh-dsa-sha2-256s", "KeMkThCM…[88]"],
@@ -86,7 +87,7 @@ full length in brackets.
   "pubkey": "<a schnorr hot key listed in the key-state>",
   "content": "gm",
   "tags": [
-    ["pq_id", "57ff346d…", "a84f14cf…"]    // the identity, and where to find its key-state
+    ["Q", "57ff346d…", "a84f14cf…"]        // the identity, and where to find its key-state
   ],
   "id": "…", "sig": "…"
 }
@@ -100,7 +101,7 @@ full length in brackets.
   "pubkey": "790adc17…",                   // any Schnorr key, so legacy relays accept it
   "content": "gm ☕ \"pq\"\n",
   "tags": [
-    ["pq_id", "57ff346d…", "a84f14cf…"],
+    ["Q", "57ff346d…", "a84f14cf…"],
     ["pqsig", "011e7cdab51530e1", "jblYrH1W…[3,228]"]   // key_id of the ML-DSA-44 hot key, signature
   ],
   "id": "…", "sig": "…"
@@ -120,7 +121,7 @@ From [`bench/RESULTS.md`](bench/RESULTS.md) (Apple M4 Max; iPhone 16e with Safar
 | Each extra device: Schnorr / ML-DSA-44 / ML-DSA-65 / ML-DSA-87 | +97 B / +1.8 KB / +2.6 KB / +3.5 KB |
 | Each root rotation | +125 B |
 | Key-state with 512 devices (the limit), ML-DSA-44 / ML-DSA-87 | 958 KB / 1.83 MB |
-| Note: plain / with `pq_id` / with `pq_id` + ML-DSA-44 `pqsig` | 344 B / 487 B / 3.7 KB |
+| Note: plain / with `Q` / with `Q` + ML-DSA-44 `pqsig` | 344 B / 483 B / 3.7 KB |
 | Verify a key-state: native / desktop browser / iPhone | 0.32 ms / 1.1–2.9 ms / 1.8–2.6 ms |
 | Sign a key-state (SLH-DSA): native / desktop browser / iPhone | 141 ms / 0.5–0.7 s / 0.8–1.1 s |
 | Verify a `pqsig` note: native / desktop browser / iPhone | 71 µs / 0.27–0.45 ms / 0.28–0.47 ms |
